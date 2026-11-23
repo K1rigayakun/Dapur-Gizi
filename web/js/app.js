@@ -13,13 +13,39 @@ import { showToast } from './components/toast.js';
 
 const rootEl = document.getElementById('app-root');
 
+async function refreshUnreadNotifications() {
+  if (!store.state.session) return;
+  const notifRes = await callApi('notifications_list');
+  if (notifRes.success && notifRes.data) {
+    store.setUnreadCount(notifRes.data.unreadCount);
+  }
+}
+
 async function bootstrapApp() {
   // 1. Apply persisted theme
   document.documentElement.setAttribute('data-theme', store.state.theme);
 
-  // 2. Detect Python Eel runtime availability
+  // 2. Detect Python Eel runtime availability and auto-select PRODUCTION mode on first launch when Supabase is configured
   const eelPresent = isEelAvailable();
   store.setEelConnected(eelPresent);
+  if (eelPresent) {
+    let hasModePref = false;
+    try {
+      hasModePref = localStorage.getItem('dapurgizi_backend_mode') !== null;
+    } catch (_) {
+      hasModePref = false;
+    }
+    if (!hasModePref && window.eel && typeof window.eel.get_app_status === 'function') {
+      try {
+        const statusRes = await window.eel.get_app_status()();
+        if (statusRes && statusRes.success && statusRes.data && statusRes.data.supabaseConfigured) {
+          store.setBackendMode('PRODUCTION');
+        }
+      } catch (_) {
+        // Keep current default mode if status check fails
+      }
+    }
+  }
 
   // 3. Check existing session
   const sessionRes = await callApi('auth_get_session');
@@ -27,14 +53,8 @@ async function bootstrapApp() {
     store.setSession(sessionRes.data);
   }
 
-  // 4. Fetch initial unread notifications count
-  const notifRes = await callApi('notifications_list');
-  if (notifRes.success && notifRes.data) {
-    store.setUnreadCount(notifRes.data.unreadCount);
-  }
-
-  // 5. Subscribe to global state updates
-  store.subscribe((state, changedKey) => {
+  // 4. Subscribe to global state updates
+  store.subscribe(async (state, changedKey) => {
     if (changedKey === 'sidebarCollapsed') {
       const shell = document.querySelector('.app-shell');
       if (shell) {
@@ -45,15 +65,33 @@ async function bootstrapApp() {
         sidebarEl.style.width = state.sidebarCollapsed ? '80px' : '264px';
         renderSidebar(sidebarEl, handleNavigation);
       }
-    } else if (
-      changedKey === 'theme' ||
-      changedKey === 'backendMode' ||
-      changedKey === 'unreadNotificationCount'
-    ) {
+    } else if (changedKey === 'unitName' || changedKey === 'theme' || changedKey === 'unreadNotificationCount') {
       const topbarEl = document.getElementById('app-topbar');
       if (topbarEl) renderTopbar(topbarEl, handleNavigation);
       const sidebarEl = document.getElementById('app-sidebar');
       if (sidebarEl) renderSidebar(sidebarEl, handleNavigation);
+    } else if (changedKey === 'backendMode') {
+      if (state.session) {
+        const modeIsDemo = state.backendMode === 'DEMO';
+        const sessionIsDemo = Boolean(state.session.isDemo);
+        if (modeIsDemo !== sessionIsDemo) {
+          const checkRes = await callApi('auth_get_session');
+          if (checkRes.success && checkRes.data && checkRes.data.user) {
+            store.setSession(checkRes.data);
+          } else {
+            store.state.currentRoute = 'dashboard';
+            store.setSession(null);
+            renderAppRoot();
+            return;
+          }
+        }
+      }
+      const topbarEl = document.getElementById('app-topbar');
+      if (topbarEl) renderTopbar(topbarEl, handleNavigation);
+      const sidebarEl = document.getElementById('app-sidebar');
+      if (sidebarEl) renderSidebar(sidebarEl, handleNavigation);
+    } else if (changedKey === 'sessionExpired' || (changedKey === 'session' && !state.session)) {
+      renderAppRoot();
     } else if (changedKey === 'session' && state.session) {
       const topbarEl = document.getElementById('app-topbar');
       const sidebarEl = document.getElementById('app-sidebar');
@@ -79,6 +117,8 @@ function syncShellChrome() {
 async function handleNavigation(targetRoute) {
   if (targetRoute === '__logout__') {
     await callApi('auth_logout');
+    store.state.currentRoute = 'dashboard';
+    store.state.unitName = '';
     store.setSession(null);
     showToast({
       title: 'Sesi Ditutup',
@@ -117,6 +157,7 @@ function renderAppRoot() {
   `;
 
   syncShellChrome();
+  refreshUnreadNotifications();
   const mainEl = document.getElementById('app-main-content');
   navigateTo(store.state.currentRoute || 'dashboard', mainEl, syncShellChrome);
 }

@@ -111,3 +111,59 @@ def test_change_password_validation(container):
         container.auth.change_password(
             {"currentPassword": "", "newPassword": "baru12345"}
         )
+
+
+def test_login_remember_extends_app_session_and_decouples_jwt_expiry(container):
+    from datetime import datetime, timezone
+
+    short_res = container.auth.login(
+        {"email": "kepala@example.test", "password": "secret123", "remember": False}
+    )
+    short_exp = datetime.fromisoformat(short_res["expiresAt"])
+    short_hours = (short_exp - datetime.now(timezone.utc)).total_seconds() / 3600
+    assert 7.0 < short_hours <= 8.5
+
+    container.auth.logout()
+    long_res = container.auth.login(
+        {"email": "kepala@example.test", "password": "secret123", "remember": True}
+    )
+    long_exp = datetime.fromisoformat(long_res["expiresAt"])
+    long_hours = (long_exp - datetime.now(timezone.utc)).total_seconds() / 3600
+    assert long_hours > 24.0
+
+
+def test_supabase_provider_clears_token_on_inactive_profile():
+    from types import SimpleNamespace
+
+    from backend.auth.provider import SupabaseAuthProvider
+
+    cleared: list[bool] = []
+    signed_out: list[bool] = []
+
+    class FakeAuthApi:
+        def sign_in_with_password(self, _creds):
+            return SimpleNamespace(
+                user={"id": "u-pending", "email": "pending@example.test"},
+                session={"access_token": "jwt-temp", "refresh_token": "ref", "expires_at": 9999999999},
+            )
+
+        def sign_out(self):
+            signed_out.append(True)
+
+    provider = SupabaseAuthProvider(
+        client=SimpleNamespace(auth=FakeAuthApi()),
+        profile_loader=lambda _uid, _tok=None: {
+            "id": "u-pending",
+            "email": "pending@example.test",
+            "full_name": "Pending Uji",
+            "role": "Pengawas Gizi",
+            "status": "Menunggu Aktivasi",
+        },
+        clear_token_cb=lambda: cleared.append(True),
+    )
+
+    with pytest.raises(PermissionError, match="Menunggu Aktivasi"):
+        provider.sign_in("pending@example.test", "secret123")
+
+    assert len(signed_out) == 1
+    assert len(cleared) == 1

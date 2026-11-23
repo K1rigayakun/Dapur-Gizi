@@ -39,6 +39,7 @@ pernah mengembalikan data palsu.
 
 from __future__ import annotations
 
+from collections.abc import MutableMapping
 from typing import Any, Mapping, Protocol, runtime_checkable
 
 from backend.core.errors import DatabaseError
@@ -111,10 +112,12 @@ class SupabaseRepository:
             if token:
                 self._client.postgrest.auth(token)
             else:
-                # postgrest-py tidak menerima token None; hapus header langsung.
+                # postgrest-py / httpx.Headers menggunakan MutableMapping, bukan dict biasa.
                 headers = getattr(self._client.postgrest, "headers", None)
-                if isinstance(headers, dict):
-                    headers.pop("Authorization", None)
+                if isinstance(headers, MutableMapping):
+                    for header_key in list(headers.keys()):
+                        if str(header_key).lower() == "authorization":
+                            headers.pop(header_key, None)
         except Exception as exc:
             if token:
                 raise DatabaseError(

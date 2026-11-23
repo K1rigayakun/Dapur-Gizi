@@ -18,7 +18,8 @@ from backend.core.config import load_settings
 from backend.core.logging_setup import get_logger
 from backend.handlers import register_all
 
-APP_VERSION = "0.2.0-backend-platform"
+APP_VERSION = "1.0.0-integrated"
+_DEFAULT_EEL_MODE = object()
 
 
 def get_resource_path(relative_path: str) -> str:
@@ -46,7 +47,13 @@ def get_app_status() -> dict[str, Any]:
     )
 
 
-def start_app() -> None:
+def start_app(
+    *,
+    mode: Any = _DEFAULT_EEL_MODE,
+    host: str | None = None,
+    port: int | None = None,
+    block: bool = True,
+) -> None:
     settings = load_settings()
     log = get_logger()
     log.info(
@@ -67,12 +74,16 @@ def start_app() -> None:
         )
 
     eel.init(get_resource_path("web"))
-    eel.start(
-        "index.html",
-        host=settings.app_host,
-        port=settings.app_port,
-        size=(settings.window_width, settings.window_height),
-    )
+    start_kwargs: dict[str, Any] = {
+        "host": host or settings.app_host,
+        "port": settings.app_port if port is None else port,
+        "size": (settings.window_width, settings.window_height),
+        "block": block,
+    }
+    if mode is not _DEFAULT_EEL_MODE:
+        start_kwargs["mode"] = mode
+
+    eel.start("index.html", **start_kwargs)
 
 
 if __name__ == "__main__":

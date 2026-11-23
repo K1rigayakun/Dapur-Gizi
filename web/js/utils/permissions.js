@@ -38,7 +38,10 @@ export const DEFAULT_ROLE_MATRIX = {
       canManageUsers: true,
       canEditProduction: true,
       canEditHygiene: true,
-      canConfirmDistribution: true
+      canConfirmDistribution: true,
+      canManageBeneficiaries: true,
+      canManageMenus: true,
+      canManageSettings: true
     }
   },
   [ROLES.PENGAWAS_GIZI]: {
@@ -62,7 +65,10 @@ export const DEFAULT_ROLE_MATRIX = {
       canManageUsers: false,
       canEditProduction: true,
       canEditHygiene: false,
-      canConfirmDistribution: false
+      canConfirmDistribution: false,
+      canManageBeneficiaries: true,
+      canManageMenus: true,
+      canManageSettings: false
     }
   },
   [ROLES.PENGAWAS_KEUANGAN]: {
@@ -85,7 +91,10 @@ export const DEFAULT_ROLE_MATRIX = {
       canManageUsers: false,
       canEditProduction: false,
       canEditHygiene: false,
-      canConfirmDistribution: false
+      canConfirmDistribution: false,
+      canManageBeneficiaries: false,
+      canManageMenus: false,
+      canManageSettings: false
     }
   },
   [ROLES.PENGAWAS_SANITASI]: {
@@ -108,19 +117,25 @@ export const DEFAULT_ROLE_MATRIX = {
       canManageUsers: false,
       canEditProduction: true,
       canEditHygiene: true,
-      canConfirmDistribution: true
+      canConfirmDistribution: true,
+      canManageBeneficiaries: false,
+      canManageMenus: false,
+      canManageSettings: false
     }
   }
 };
 
 export function canAccessModule(role, moduleId, customMatrix = null) {
+  if (!role) return false;
   const matrix = customMatrix || DEFAULT_ROLE_MATRIX;
-  const roleConfig = matrix[role] || matrix[ROLES.KEPALA_SPPG];
+  const roleConfig = matrix[role];
+  if (!roleConfig || !Array.isArray(roleConfig.modules)) return false;
   return roleConfig.modules.includes(moduleId);
 }
 
 export function canPerformAction(role, actionKey, customMatrix = null) {
+  if (!role) return false;
   const matrix = customMatrix || DEFAULT_ROLE_MATRIX;
-  const roleConfig = matrix[role] || matrix[ROLES.KEPALA_SPPG];
-  return Boolean(roleConfig.actions && roleConfig.actions[actionKey]);
+  const roleConfig = matrix[role];
+  return Boolean(roleConfig && roleConfig.actions && roleConfig.actions[actionKey]);
 }

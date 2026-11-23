@@ -11,10 +11,13 @@ Implements:
 
 from __future__ import annotations
 
+import math
 import re
 import uuid
 from datetime import datetime
 from typing import Any, Protocol, Sequence
+
+from backend.services.nutrition import UNIT_TO_GRAM_FACTORS
 
 
 VALID_MENU_STATUSES: tuple[str, ...] = (
@@ -107,6 +110,72 @@ class MenuService:
         self.repository = repository
         self.nutrition_service = nutrition_service
 
+    @staticmethod
+    def _parse_date(raw_date: Any, *, required: bool = False) -> str:
+        date_str = str(raw_date or "").strip()
+        if not date_str:
+            if required:
+                raise ValueError("Tanggal layanan menu wajib diisi.")
+            raise ValueError("Format tanggal menu '' tidak valid (wajib YYYY-MM-DD).")
+        if not DATE_REGEX.match(date_str):
+            raise ValueError(f"Format tanggal menu '{date_str}' tidak valid (wajib YYYY-MM-DD).")
+        try:
+            datetime.strptime(date_str, "%Y-%m-%d")
+        except ValueError as exc:
+            raise ValueError(f"Tanggal menu '{date_str}' tidak valid pada kalender.") from exc
+        return date_str
+
+    @staticmethod
+    def _validate_ingredients(raw_ingredients: Any) -> list[dict[str, Any]]:
+        if not isinstance(raw_ingredients, list):
+            raise ValueError("Daftar bahan makanan ('ingredients') harus berupa array.")
+        validated: list[dict[str, Any]] = []
+        for idx, ing in enumerate(raw_ingredients, start=1):
+            if not isinstance(ing, dict):
+                raise ValueError(f"Bahan makanan #{idx} harus berupa objek.")
+            ing_name = str(ing.get("name") or ing.get("foodName") or "").strip()
+            if not ing_name:
+                raise ValueError(f"Bahan makanan #{idx} tidak memiliki nama.")
+
+            if "amountGr" in ing:
+                amount = ing.get("amountGr")
+            elif "grams" in ing:
+                amount = ing.get("grams")
+            elif "weightGrams" in ing:
+                amount = ing.get("weightGrams")
+            elif "amount" in ing:
+                amount = ing.get("amount")
+            else:
+                amount = 0
+
+            if amount is None or isinstance(amount, bool):
+                raise ValueError(f"Gramasi pada bahan '{ing_name}' tidak valid.")
+            try:
+                amount_flt = float(amount)
+            except (ValueError, TypeError) as exc:
+                raise ValueError(f"Gramasi pada bahan '{ing_name}' tidak valid.") from exc
+            if not math.isfinite(amount_flt) or amount_flt < 0:
+                raise ValueError(f"Gramasi pada bahan '{ing_name}' tidak boleh negatif.")
+
+            unit_raw = ing.get("unit")
+            unit_str = (str(unit_raw).strip().lower() if unit_raw is not None else "") or "gr"
+            if unit_str not in UNIT_TO_GRAM_FACTORS:
+                raise ValueError(f"Satuan '{unit_str}' pada bahan '{ing_name}' tidak dikenali.")
+            amount_gr = round(amount_flt * UNIT_TO_GRAM_FACTORS[unit_str], 2)
+
+            entry: dict[str, Any] = {
+                "name": ing_name,
+                "amountGr": amount_gr,
+                "unit": "gr",
+                "role": str(ing.get("role") or "Komponen Pangan").strip() or "Komponen Pangan",
+            }
+            if ing.get("code"):
+                entry["code"] = str(ing["code"]).strip()
+            if ing.get("foodCompositionId"):
+                entry["foodCompositionId"] = str(ing["foodCompositionId"]).strip()
+            validated.append(entry)
+        return validated
+
     def list(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         """Fetch weekly menus according to INTEGRATION.md contract.
 
@@ -130,19 +199,18 @@ class MenuService:
         if not payload or not isinstance(payload, dict):
             raise ValueError("Payload menu tidak boleh kosong.")
 
-        name = str(payload.get("name", "")).strip()
+        name = str(payload.get("name") or "").strip()
         if not name or len(name) < 5:
             raise ValueError("Nama lengkap menu wajib diisi (minimal 5 karakter).")
 
-        day_name = str(payload.get("dayName", "Senin") or "Senin").strip()
-        date_str = str(payload.get("date", "")).strip()
-        if not date_str:
-            raise ValueError("Tanggal layanan menu wajib diisi.")
-        if not DATE_REGEX.match(date_str):
-            raise ValueError(f"Format tanggal menu '{date_str}' tidak valid (wajib YYYY-MM-DD).")
+        day_name = str(payload.get("dayName") or "Senin").strip() or "Senin"
+        date_str = self._parse_date(payload.get("date"), required=True)
 
+        raw_portions = payload.get("plannedPortions", 0)
+        if isinstance(raw_portions, bool):
+            raise ValueError("Nilai rencana porsi (plannedPortions) harus berupa bilangan bulat.")
         try:
-            planned_portions = int(payload.get("plannedPortions", 0) or 0)
+            planned_portions = int(raw_portions or 0)
         except (ValueError, TypeError):
             raise ValueError("Nilai rencana porsi (plannedPortions) harus berupa bilangan bulat.")
         if planned_portions < 0:
@@ -150,45 +218,30 @@ class MenuService:
 
         # Numeric macronutrient checks
         try:
-            calories_kcal = float(payload.get("caloriesKcal", 0) or 0)
-            protein_gram = float(payload.get("proteinGram", 0) or 0)
-            carbs_gram = float(payload.get("carbsGram", 0) or 0)
-            fat_gram = float(payload.get("fatGram", 0) or 0)
-            cost_estimate = float(payload.get("costEstimatePerPortion", 0) or 0)
+            for k in ("caloriesKcal", "proteinGram", "carbsGram", "fatGram", "costEstimatePerPortion"):
+                if isinstance(payload.get(k), bool):
+                    raise ValueError(f"Field '{k}' tidak boleh berupa boolean.")
+            calories_kcal = float(payload.get("caloriesKcal") or 0)
+            protein_gram = float(payload.get("proteinGram") or 0)
+            carbs_gram = float(payload.get("carbsGram") or 0)
+            fat_gram = float(payload.get("fatGram") or 0)
+            cost_estimate = float(payload.get("costEstimatePerPortion") or 0)
         except (ValueError, TypeError) as exc:
             raise ValueError(f"Nilai kandungan gizi atau estimasi biaya tidak valid: {exc}")
 
-        if any(v < 0 for v in (calories_kcal, protein_gram, carbs_gram, fat_gram, cost_estimate)):
-            raise ValueError("Nilai kalori, protein, karbohidrat, lemak, dan biaya tidak boleh negatif.")
+        for val in (calories_kcal, protein_gram, carbs_gram, fat_gram, cost_estimate):
+            if not math.isfinite(val) or val < 0:
+                raise ValueError("Nilai kalori, protein, karbohidrat, lemak, dan biaya tidak boleh negatif.")
 
         ingredients = payload.get("ingredients")
-        if ingredients is not None and not isinstance(ingredients, list):
-            raise ValueError("Daftar bahan makanan ('ingredients') harus berupa array.")
-
-        # Validate ingredient entries if provided
-        validated_ingredients = []
-        if ingredients:
-            for idx, ing in enumerate(ingredients, start=1):
-                if not isinstance(ing, dict):
-                    continue
-                ing_name = str(ing.get("name", "")).strip()
-                if not ing_name:
-                    raise ValueError(f"Bahan makanan #{idx} tidak memiliki nama.")
-                amount = ing.get("amountGr") if ing.get("amountGr") is not None else ing.get("amount", 0)
-                try:
-                    amount_flt = float(amount)
-                except (ValueError, TypeError):
-                    raise ValueError(f"Gramasi pada bahan '{ing_name}' tidak valid.")
-                if amount_flt < 0:
-                    raise ValueError(f"Gramasi pada bahan '{ing_name}' tidak boleh negatif.")
-                validated_ingredients.append({
-                    "name": ing_name,
-                    "amountGr": amount_flt,
-                    "role": str(ing.get("role", "Komponen Pangan")).strip(),
-                })
+        validated_ingredients = (
+            self._validate_ingredients(ingredients) if ingredients is not None else []
+        )
 
         # Auto-calculate nutritional content from nutrition_service if available and needed
-        if self.nutrition_service and validated_ingredients and calories_kcal == 0:
+        if self.nutrition_service and validated_ingredients and (
+            calories_kcal == 0 or bool(payload.get("autoCalculateNutrition"))
+        ):
             try:
                 calc_res = self.nutrition_service.calculate({"ingredients": validated_ingredients})
                 per_portion = calc_res.get("perPortion", {})
@@ -196,7 +249,7 @@ class MenuService:
                 protein_gram = per_portion.get("proteinGram", protein_gram)
                 carbs_gram = per_portion.get("carbsGram", carbs_gram)
                 fat_gram = per_portion.get("fatGram", fat_gram)
-            except Exception:
+            except (ValueError, LookupError):
                 pass  # Fallback to manual values if calculation encounters unknown ingredients
 
         status = str(payload.get("status", "Draft") or "Draft").strip()
@@ -245,29 +298,35 @@ class MenuService:
         changes: dict[str, Any] = {}
 
         if "name" in payload:
-            name = str(payload["name"]).strip()
+            name = str(payload["name"] or "").strip()
             if len(name) < 5:
                 raise ValueError("Nama lengkap menu minimal 5 karakter.")
             changes["name"] = name
 
         if "date" in payload:
-            date_str = str(payload["date"]).strip()
-            if not DATE_REGEX.match(date_str):
-                raise ValueError(f"Format tanggal '{date_str}' tidak valid (wajib YYYY-MM-DD).")
-            changes["date"] = date_str
+            changes["date"] = self._parse_date(payload["date"], required=True)
 
         if "dayName" in payload:
-            changes["dayName"] = str(payload["dayName"]).strip()
+            day_name = str(payload["dayName"] or "").strip()
+            if not day_name:
+                raise ValueError("Hari layanan menu tidak boleh kosong.")
+            changes["dayName"] = day_name
 
         if "weekLabel" in payload:
-            changes["weekLabel"] = str(payload["weekLabel"]).strip()
+            changes["weekLabel"] = str(payload["weekLabel"] or "Minggu Berjalan").strip() or "Minggu Berjalan"
 
         if "targetCategory" in payload:
-            changes["targetCategory"] = str(payload["targetCategory"]).strip()
+            changes["targetCategory"] = (
+                str(payload["targetCategory"] or "Semua Kategori (Disesuaikan Gramasi)").strip()
+                or "Semua Kategori (Disesuaikan Gramasi)"
+            )
 
         if "plannedPortions" in payload:
+            raw_p = payload["plannedPortions"]
+            if raw_p is None or raw_p == "" or isinstance(raw_p, bool):
+                raise ValueError("Rencana porsi harus berupa angka bulat.")
             try:
-                portions = int(payload["plannedPortions"])
+                portions = int(raw_p)
             except (ValueError, TypeError):
                 raise ValueError("Rencana porsi harus berupa angka bulat.")
             if portions < 0:
@@ -276,36 +335,48 @@ class MenuService:
 
         for num_field in ("caloriesKcal", "proteinGram", "carbsGram", "fatGram", "costEstimatePerPortion"):
             if num_field in payload:
-                try:
-                    val = float(payload[num_field])
-                except (ValueError, TypeError):
+                raw_val = payload[num_field]
+                if isinstance(raw_val, bool):
                     raise ValueError(f"Nilai {num_field} tidak valid.")
-                if val < 0:
+                if raw_val is None or raw_val == "":
+                    val = 0.0
+                else:
+                    try:
+                        val = float(raw_val)
+                    except (ValueError, TypeError):
+                        raise ValueError(f"Nilai {num_field} tidak valid.")
+                if not math.isfinite(val) or val < 0:
                     raise ValueError(f"Nilai {num_field} tidak boleh negatif.")
                 changes[num_field] = round(val, 1) if "Gram" in num_field or "cal" in num_field else round(val)
 
         if "status" in payload:
-            status = str(payload["status"]).strip()
+            status = str(payload["status"] or "").strip()
             if status not in VALID_MENU_STATUSES:
                 raise ValueError(f"Status menu '{status}' tidak valid.")
             changes["status"] = status
 
         if "reviewNotes" in payload:
-            changes["reviewNotes"] = str(payload["reviewNotes"]).strip()
+            changes["reviewNotes"] = str(payload["reviewNotes"] or "").strip()
 
         if "reviewedBy" in payload:
-            changes["reviewedBy"] = str(payload["reviewedBy"]).strip()
+            changes["reviewedBy"] = str(payload["reviewedBy"] or "-").strip() or "-"
 
-        if "ingredients" in payload and isinstance(payload["ingredients"], list):
-            valid_ing = []
-            for ing in payload["ingredients"]:
-                if isinstance(ing, dict) and ing.get("name"):
-                    valid_ing.append({
-                        "name": str(ing["name"]).strip(),
-                        "amountGr": float(ing.get("amountGr", ing.get("amount", 0))),
-                        "role": str(ing.get("role", "-")).strip(),
-                    })
+        if "ingredients" in payload and payload["ingredients"] is not None:
+            valid_ing = self._validate_ingredients(payload["ingredients"])
             changes["ingredients"] = valid_ing
+            effective_cal = changes.get("caloriesKcal", existing.get("caloriesKcal", 0))
+            if self.nutrition_service and valid_ing and (
+                effective_cal == 0 or bool(payload.get("autoCalculateNutrition"))
+            ):
+                try:
+                    calc_res = self.nutrition_service.calculate({"ingredients": valid_ing})
+                    per_portion = calc_res.get("perPortion", {})
+                    changes["caloriesKcal"] = round(float(per_portion.get("caloriesKcal", 0)), 1)
+                    changes["proteinGram"] = round(float(per_portion.get("proteinGram", 0)), 1)
+                    changes["carbsGram"] = round(float(per_portion.get("carbsGram", 0)), 1)
+                    changes["fatGram"] = round(float(per_portion.get("fatGram", 0)), 1)
+                except (ValueError, LookupError):
+                    pass
 
         if not changes:
             return existing

@@ -12,6 +12,7 @@ Implements:
 
 from __future__ import annotations
 
+import math
 import re
 import uuid
 from datetime import datetime
@@ -138,11 +139,15 @@ class ProductionService:
         if not payload or not isinstance(payload, dict):
             raise ValueError("Payload produksi tidak boleh kosong.")
 
-        date_str = str(payload.get("date", "")).strip()
+        date_str = str(payload.get("date") or "").strip()
         if not date_str or not DATE_REGEX.match(date_str):
             raise ValueError(f"Tanggal produksi '{date_str}' tidak valid (wajib YYYY-MM-DD).")
+        try:
+            datetime.strptime(date_str, "%Y-%m-%d")
+        except ValueError as exc:
+            raise ValueError(f"Tanggal produksi '{date_str}' tidak valid pada kalender.") from exc
 
-        batch_code = str(payload.get("batchCode", "")).strip().upper()
+        batch_code = str(payload.get("batchCode") or "").strip().upper()
         if not batch_code:
             raise ValueError("Kode batch produksi (batchCode) wajib diisi.")
 
@@ -150,16 +155,16 @@ class ProductionService:
         if existing_batch:
             raise ValueError(f"Duplikat terdeteksi: Kode batch '{batch_code}' sudah pernah digunakan.")
 
-        menu_name = str(payload.get("menuName", "")).strip()
+        menu_name = str(payload.get("menuName") or "").strip()
         if not menu_name:
             raise ValueError("Nama menu produksi wajib diisi.")
 
-        day_label = str(payload.get("dayLabel", "Hari Layanan")).strip()
+        day_label = str(payload.get("dayLabel") or "Hari Layanan").strip() or "Hari Layanan"
 
         # Quantities validation
         try:
-            planned_portions = int(payload.get("plannedPortions", 0) or 0)
-            actual_portions = int(payload.get("actualPortions", 0) or 0)
+            planned_portions = int(payload.get("plannedPortions") or 0)
+            actual_portions = int(payload.get("actualPortions") or 0)
         except (ValueError, TypeError):
             raise ValueError("Porsi rencana dan aktual harus berupa bilangan bulat.")
 
@@ -168,15 +173,28 @@ class ProductionService:
 
         # QC and Rejected portions validation
         rejected_val = payload.get("rejectedPortions")
-        rejected_portions = int(rejected_val) if rejected_val is not None else 0
+        if rejected_val is None or rejected_val == "":
+            rejected_portions = 0
+        elif isinstance(rejected_val, bool):
+            raise ValueError("Porsi ditolak (rejectedPortions) harus berupa bilangan bulat.")
+        else:
+            try:
+                rejected_portions = int(rejected_val)
+            except (ValueError, TypeError) as exc:
+                raise ValueError("Porsi ditolak (rejectedPortions) harus berupa bilangan bulat.") from exc
         if rejected_portions < 0:
             raise ValueError("Porsi ditolak (rejectedPortions) tidak boleh negatif.")
 
         qc_val = payload.get("qcPassedPortions")
-        if qc_val is not None:
-            qc_passed_portions = int(qc_val)
-        else:
+        if qc_val is None or qc_val == "":
             qc_passed_portions = max(0, actual_portions - rejected_portions)
+        elif isinstance(qc_val, bool):
+            raise ValueError("Porsi lolos QC (qcPassedPortions) harus berupa bilangan bulat.")
+        else:
+            try:
+                qc_passed_portions = int(qc_val)
+            except (ValueError, TypeError) as exc:
+                raise ValueError("Porsi lolos QC (qcPassedPortions) harus berupa bilangan bulat.") from exc
 
         if qc_passed_portions < 0:
             raise ValueError("Porsi lolos QC (qcPassedPortions) tidak boleh negatif.")
@@ -198,15 +216,23 @@ class ProductionService:
 
         # Financial costs
         try:
-            food_cost_total = float(payload.get("foodCostTotal", 0) or 0)
-            op_cost_total = float(payload.get("operationalCostTotal", 0) or 0)
+            for ck in ("foodCostTotal", "operationalCostTotal"):
+                if isinstance(payload.get(ck), bool):
+                    raise ValueError("Biaya tidak boleh boolean.")
+            food_cost_total = float(payload.get("foodCostTotal") or 0)
+            op_cost_total = float(payload.get("operationalCostTotal") or 0)
         except (ValueError, TypeError):
             raise ValueError("Biaya bahan pangan dan operasional harus berupa angka.")
 
-        if food_cost_total < 0 or op_cost_total < 0:
+        if (
+            not math.isfinite(food_cost_total)
+            or not math.isfinite(op_cost_total)
+            or food_cost_total < 0
+            or op_cost_total < 0
+        ):
             raise ValueError("Biaya bahan pangan dan operasional tidak boleh bernilai negatif.")
 
-        status = str(payload.get("status", "Terjadwal") or "Terjadwal").strip()
+        status = str(payload.get("status") or "Terjadwal").strip() or "Terjadwal"
         if status not in VALID_PRODUCTION_STATUSES:
             raise ValueError(
                 f"Status produksi '{status}' tidak valid. Pilihan: {', '.join(VALID_PRODUCTION_STATUSES)}."
@@ -221,8 +247,8 @@ class ProductionService:
         if not isinstance(timeline, list) or not timeline:
             timeline = get_default_production_timeline()
 
-        lead_chef = str(payload.get("leadChef", "Chef Kepala SPPG")).strip()
-        notes = str(payload.get("notes", "Catatan produksi tercatat.")).strip()
+        lead_chef = str(payload.get("leadChef") or "Chef Kepala SPPG").strip() or "Chef Kepala SPPG"
+        notes = str(payload.get("notes") or "Catatan produksi tercatat.").strip()
 
         record: dict[str, Any] = {
             "id": payload.get("id") or f"PRD-{date_str.replace('-', '')}-{uuid.uuid4().hex[:4].upper()}",
@@ -264,13 +290,17 @@ class ProductionService:
         changes: dict[str, Any] = {}
 
         if "date" in payload:
-            date_str = str(payload["date"]).strip()
+            date_str = str(payload["date"] or "").strip()
             if not DATE_REGEX.match(date_str):
                 raise ValueError(f"Format tanggal '{date_str}' tidak valid (wajib YYYY-MM-DD).")
+            try:
+                datetime.strptime(date_str, "%Y-%m-%d")
+            except ValueError as exc:
+                raise ValueError(f"Tanggal produksi '{date_str}' tidak valid pada kalender.") from exc
             changes["date"] = date_str
 
         if "dayLabel" in payload:
-            changes["dayLabel"] = str(payload["dayLabel"]).strip()
+            changes["dayLabel"] = str(payload["dayLabel"] or "Hari Layanan").strip() or "Hari Layanan"
 
         if "batchCode" in payload:
             new_code = str(payload["batchCode"]).strip().upper()
@@ -339,19 +369,31 @@ class ProductionService:
             changes["rejectedPortions"] = rej_int
 
         if "foodCostTotal" in payload:
-            val = float(payload["foodCostTotal"])
-            if val < 0:
+            raw_food = payload["foodCostTotal"]
+            if isinstance(raw_food, bool):
+                raise ValueError("Biaya bahan pangan harus berupa angka.")
+            try:
+                val = float(0 if raw_food is None or raw_food == "" else raw_food)
+            except (ValueError, TypeError) as exc:
+                raise ValueError("Biaya bahan pangan harus berupa angka.") from exc
+            if not math.isfinite(val) or val < 0:
                 raise ValueError("Biaya bahan pangan tidak boleh negatif.")
             changes["foodCostTotal"] = round(val)
 
         if "operationalCostTotal" in payload:
-            val = float(payload["operationalCostTotal"])
-            if val < 0:
+            raw_op = payload["operationalCostTotal"]
+            if isinstance(raw_op, bool):
+                raise ValueError("Biaya operasional harus berupa angka.")
+            try:
+                val = float(0 if raw_op is None or raw_op == "" else raw_op)
+            except (ValueError, TypeError) as exc:
+                raise ValueError("Biaya operasional harus berupa angka.") from exc
+            if not math.isfinite(val) or val < 0:
                 raise ValueError("Biaya operasional tidak boleh negatif.")
             changes["operationalCostTotal"] = round(val)
 
         if "status" in payload:
-            st = str(payload["status"]).strip()
+            st = str(payload["status"] or "").strip()
             if st not in VALID_PRODUCTION_STATUSES:
                 raise ValueError(f"Status produksi '{st}' tidak valid.")
             changes["status"] = st
@@ -363,10 +405,10 @@ class ProductionService:
             changes["isEffectiveServiceDay"] = bool(eff)
 
         if "notes" in payload:
-            changes["notes"] = str(payload["notes"]).strip()
+            changes["notes"] = str(payload["notes"] or "").strip()
 
         if "leadChef" in payload:
-            changes["leadChef"] = str(payload["leadChef"]).strip()
+            changes["leadChef"] = str(payload["leadChef"] or "Chef Kepala SPPG").strip() or "Chef Kepala SPPG"
 
         if "timeline" in payload and isinstance(payload["timeline"], list):
             changes["timeline"] = payload["timeline"]

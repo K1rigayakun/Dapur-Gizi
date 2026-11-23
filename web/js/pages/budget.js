@@ -102,6 +102,21 @@ export async function renderBudgetPage(containerEl) {
         : ''
     }
 
+    ${
+      summary.monthlyCeilingExceeded || summary.monthlyWarningTriggered
+        ? `
+      <div class="glass-panel anim-section mb-4" style="border-left:4px solid ${
+        summary.monthlyCeilingExceeded ? 'var(--color-danger)' : 'var(--color-warning)'
+      };background:${summary.monthlyCeilingExceeded ? 'rgba(239,68,68,0.08)' : 'rgba(245,158,11,0.09)'};padding:14px 18px;">
+        <strong style="color:${summary.monthlyCeilingExceeded ? 'var(--color-danger)' : 'var(--color-warning)'};">
+          ${summary.monthlyCeilingExceeded ? 'Peringatan Pagu Bulanan Terlampaui:' : 'Peringatan Ambang Batas Serapan Bulanan:'}
+        </strong>
+        Serapan anggaran berjalan mencapai <strong>${formatPercent(summary.monthlyUtilizationPct ?? 0, 1)}</strong> dari pagu bulanan (ambang peringatan: ${Number(parameters.warningThresholdPercent ?? 90)}%).
+      </div>
+    `
+        : ''
+    }
+
     <!-- 4 Financial KPI Cards -->
     <div class="grid-12 mb-4 anim-section">
       <div class="col-3 kpi-glass-card">
@@ -162,7 +177,7 @@ export async function renderBudgetPage(containerEl) {
         <form id="budget-calc-form" class="form-grid">
           <div class="form-group">
             <label class="form-label" for="calc-portions">Jumlah Porsi Terlayani Aktual / Hari</label>
-            <input type="number" id="calc-portions" name="servedPortions" class="form-input" value="2960" min="1" />
+            <input type="number" id="calc-portions" name="servedPortions" class="form-input" value="${Number(parameters.targetDailyPortionsBaseline) > 0 ? parameters.targetDailyPortionsBaseline : 300}" min="1" />
           </div>
           <div class="form-group">
             <label class="form-label" for="calc-days">Jumlah Hari Layanan Simulasi</label>
@@ -228,10 +243,16 @@ export async function renderBudgetPage(containerEl) {
 
           <div style="margin-top:8px;padding:12px;border-radius:10px;background:var(--bg-surface-solid);border:1px solid var(--border-subtle);font-size:12.5px;">
             <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
-              <span>Pagu Anggaran Bulanan (DEMO):</span>
+              <span>Pagu Anggaran Bulanan${parameters.isDemoConfig ? ' (DEMO)' : ''}:</span>
               <strong>${formatRupiah(parameters.monthlyAllocationCeiling)}</strong>
             </div>
-            <div style="display:flex;justify-content:space-between;color:var(--color-primary);">
+            <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
+              <span>Serapan terhadap Pagu:</span>
+              <strong>${formatPercent(summary.monthlyUtilizationPct ?? 0, 1)} (Ambang: ${Number(parameters.warningThresholdPercent ?? 90)}%)</strong>
+            </div>
+            <div style="display:flex;justify-content:space-between;color:${
+              summary.monthlyCeilingExceeded ? 'var(--color-danger)' : summary.monthlyWarningTriggered ? 'var(--color-warning)' : 'var(--color-primary)'
+            };">
               <span>Sisa Pagu Tersedia:</span>
               <strong>${formatRupiah(summary.remainingMonthlyBudget)}</strong>
             </div>
@@ -264,7 +285,7 @@ export async function renderBudgetPage(containerEl) {
               .map(
                 (h) => `
               <tr>
-                <td><strong>${escapeHtml(h.dayLabel)}</strong>, ${escapeHtml(h.date)}</td>
+                <td>${h.dayLabel ? `<strong>${escapeHtml(h.dayLabel)}</strong>, ` : ''}${escapeHtml(h.date)}</td>
                 <td class="font-mono font-bold">${escapeHtml(h.batchCode)}</td>
                 <td class="text-right font-mono">${formatNumber(h.actualPortions)}</td>
                 <td class="text-right font-mono">${formatRupiah(h.foodCostTotal)}</td>
@@ -293,9 +314,31 @@ export async function renderBudgetPage(containerEl) {
 
   const updateCalculator = async () => {
     if (!calcForm || !calcOutput) return;
-    const data = extractFormData(calcForm);
-    const calcRes = await callApi('budget_calculate', data);
-    if (!calcRes.success) return;
+    const rawData = extractFormData(calcForm);
+    const portionsVal = Number(rawData.servedPortions);
+    const daysVal = Number(rawData.daysCount);
+    const foodVal = Number(rawData.foodCostPerPortion);
+    const opVal = Number(rawData.opCostPerPortion);
+    if (
+      rawData.servedPortions === '' || Number.isNaN(portionsVal) || portionsVal < 1 ||
+      rawData.daysCount === '' || Number.isNaN(daysVal) || daysVal < 1 || daysVal > 31 ||
+      rawData.foodCostPerPortion === '' || Number.isNaN(foodVal) || foodVal < 0 ||
+      rawData.opCostPerPortion === '' || Number.isNaN(opVal) || opVal < 0
+    ) {
+      calcOutput.innerHTML = `<div class="text-warning" style="font-size:12.5px;">Masukkan angka valid (porsi minimal 1, hari layanan 1–31, dan biaya tidak negatif).</div>`;
+      return;
+    }
+    const calcRes = await callApi('budget_calculate', {
+      servedPortions: Math.round(portionsVal),
+      daysCount: Math.round(daysVal),
+      foodCostPerPortion: foodVal,
+      opCostPerPortion: opVal,
+      isEffectiveServiceDay: Boolean(rawData.isEffectiveServiceDay)
+    });
+    if (!calcRes.success) {
+      calcOutput.innerHTML = `<div class="text-danger" style="font-size:12.5px;">${escapeHtml(calcRes.error)}</div>`;
+      return;
+    }
     const c = calcRes.data;
     calcOutput.innerHTML = `
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;font-size:12.5px;">
@@ -324,9 +367,9 @@ export async function renderBudgetPage(containerEl) {
       </div>
       ${
         c.overCeilingWarning
-          ? `<div style="margin-top:8px;color:var(--color-danger);font-size:12px;font-weight:700;">⚠ Peringatan: Biaya unit (${formatRupiah(
+          ? `<div style="margin-top:8px;color:var(--color-danger);font-size:12px;font-weight:700;display:flex;align-items:center;gap:6px;">${renderIcon('alert-triangle', { size: 14 })}<span>Peringatan: Biaya unit (${formatRupiah(
               c.combinedUnitCost
-            )}) melebihi pagu parameter saat ini (${formatRupiah(c.ceilingUnitCost)}).</div>`
+            )}) melebihi pagu parameter saat ini (${formatRupiah(c.ceilingUnitCost)}).</span></div>`
           : ''
       }
     `;
@@ -335,6 +378,10 @@ export async function renderBudgetPage(containerEl) {
   if (calcForm) {
     calcForm.addEventListener('input', updateCalculator);
     calcForm.addEventListener('change', updateCalculator);
+    calcForm.addEventListener('submit', (evt) => {
+      evt.preventDefault();
+      updateCalculator();
+    });
     updateCalculator();
   }
 
@@ -361,19 +408,31 @@ export async function renderBudgetPage(containerEl) {
             </div>
             <div class="form-group">
               <label class="form-label">Pagu Bahan Pangan / Porsi (Rp)</label>
-              <input type="number" name="standardFoodCostCeilingPerPortion" class="form-input" value="${parameters.standardFoodCostCeilingPerPortion}" />
+              <input type="number" name="standardFoodCostCeilingPerPortion" class="form-input" min="0" value="${parameters.standardFoodCostCeilingPerPortion}" required />
             </div>
             <div class="form-group">
               <label class="form-label">Pagu Biaya Operasional / Porsi (Rp)</label>
-              <input type="number" name="standardOperationalCostCeilingPerPortion" class="form-input" value="${parameters.standardOperationalCostCeilingPerPortion}" />
+              <input type="number" name="standardOperationalCostCeilingPerPortion" class="form-input" min="0" value="${parameters.standardOperationalCostCeilingPerPortion}" required />
             </div>
             <div class="form-group">
               <label class="form-label">Tarif Insentif Fasilitas / Hari Layanan Efektif (Rp)</label>
-              <input type="number" name="dailyFacilityIncentiveRate" class="form-input" value="${parameters.dailyFacilityIncentiveRate}" />
+              <input type="number" name="dailyFacilityIncentiveRate" class="form-input" min="0" value="${parameters.dailyFacilityIncentiveRate}" required />
             </div>
             <div class="form-group">
               <label class="form-label">Pagu Alokasi Bulanan SPPG (Rp)</label>
-              <input type="number" name="monthlyAllocationCeiling" class="form-input" value="${parameters.monthlyAllocationCeiling}" />
+              <input type="number" name="monthlyAllocationCeiling" class="form-input" min="1" value="${parameters.monthlyAllocationCeiling}" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Baseline Target Porsi Harian</label>
+              <input type="number" name="targetDailyPortionsBaseline" class="form-input" min="0" value="${parameters.targetDailyPortionsBaseline ?? 300}" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Hari Layanan Efektif / Bulan (0–31)</label>
+              <input type="number" name="effectiveServiceDaysInMonth" class="form-input" min="0" max="31" value="${parameters.effectiveServiceDaysInMonth ?? 22}" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Ambang Peringatan Pagu (%)</label>
+              <input type="number" name="warningThresholdPercent" class="form-input" min="0" max="100" value="${parameters.warningThresholdPercent ?? 90}" />
             </div>
           </form>
         `,
@@ -387,17 +446,37 @@ export async function renderBudgetPage(containerEl) {
           const saveBtn = dialog.querySelector('#save-budget-param-btn');
           const formEl = dialog.querySelector('#budget-param-form');
           saveBtn.addEventListener('click', async () => {
+            if (!formEl.reportValidity()) return;
             const raw = extractFormData(formEl);
-            const payload = {
-              configLabel: raw.configLabel,
-              referenceSource: raw.referenceSource,
-              effectiveDate: raw.effectiveDate,
-              standardFoodCostCeilingPerPortion: Number(raw.standardFoodCostCeilingPerPortion) || 10000,
-              standardOperationalCostCeilingPerPortion: Number(raw.standardOperationalCostCeilingPerPortion) || 2100,
-              dailyFacilityIncentiveRate: Number(raw.dailyFacilityIncentiveRate) || 6000000,
-              monthlyAllocationCeiling: Number(raw.monthlyAllocationCeiling) || 1150000000
+            const parseReqNum = (val, label, min = 0) => {
+              if (val === '' || val === null || val === undefined || Number.isNaN(Number(val))) {
+                throw new Error(`${label} wajib berupa angka.`);
+              }
+              const n = Number(val);
+              if (n < min) throw new Error(`${label} minimal ${min}.`);
+              return n;
             };
+            let payload;
+            try {
+              payload = {
+                configLabel: raw.configLabel,
+                referenceSource: raw.referenceSource,
+                effectiveDate: raw.effectiveDate,
+                standardFoodCostCeilingPerPortion: parseReqNum(raw.standardFoodCostCeilingPerPortion, 'Pagu bahan pangan', 0),
+                standardOperationalCostCeilingPerPortion: parseReqNum(raw.standardOperationalCostCeilingPerPortion, 'Pagu operasional', 0),
+                dailyFacilityIncentiveRate: parseReqNum(raw.dailyFacilityIncentiveRate, 'Tarif insentif', 0),
+                monthlyAllocationCeiling: parseReqNum(raw.monthlyAllocationCeiling, 'Pagu alokasi bulanan', 1),
+                targetDailyPortionsBaseline: parseReqNum(raw.targetDailyPortionsBaseline, 'Baseline target porsi', 0),
+                effectiveServiceDaysInMonth: parseReqNum(raw.effectiveServiceDaysInMonth, 'Hari layanan efektif', 0),
+                warningThresholdPercent: parseReqNum(raw.warningThresholdPercent, 'Ambang peringatan (%)', 0)
+              };
+            } catch (err) {
+              showToast({ title: 'Validasi Parameter', message: err.message, type: 'warning' });
+              return;
+            }
+            saveBtn.disabled = true;
             const upd = await callApi('budget_update_parameters', payload);
+            saveBtn.disabled = false;
             if (upd.success) {
               showToast({
                 title: 'Parameter Anggaran Diperbarui',
@@ -406,6 +485,8 @@ export async function renderBudgetPage(containerEl) {
               });
               close();
               renderBudgetPage(containerEl);
+            } else {
+              showToast({ title: 'Gagal Menyimpan Parameter', message: upd.error, type: 'danger' });
             }
           });
         }

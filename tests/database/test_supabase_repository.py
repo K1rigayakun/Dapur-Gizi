@@ -140,3 +140,14 @@ def test_driver_exception_wrapped_as_database_error():
 
     with pytest.raises(DatabaseError):
         SupabaseRepository(ExplodingClient()).select("menus")
+
+
+def test_clear_access_token_removes_case_insensitive_httpx_headers():
+    import httpx
+
+    client = FakeClient()
+    client.postgrest.headers = httpx.Headers({"authorization": "Bearer jwt-abc", "apikey": "k"})
+    SupabaseRepository(client).set_access_token(None)
+    assert "authorization" not in client.postgrest.headers
+    assert "Authorization" not in client.postgrest.headers
+    assert client.postgrest.headers["apikey"] == "k"

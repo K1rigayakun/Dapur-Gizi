@@ -187,3 +187,23 @@ def test_settings_missing_row():
     service = SettingsService(repo, BudgetService(repo))
     with pytest.raises(LookupError):
         service.get()
+
+
+def test_update_user_blocks_self_disable_and_self_demotion(users):
+    with pytest.raises(ValueError, match="menonaktifkan akun Anda sendiri"):
+        users.update({"id": "user-kepala", "status": "Nonaktif"}, actor="user-kepala")
+    with pytest.raises(ValueError, match="menurunkan perannya sendiri"):
+        users.update({"id": "user-kepala", "role": "Pengawas Gizi"}, actor="user-kepala")
+
+
+def test_settings_update_prevalidates_budget_atomically(settings):
+    before_name = settings.get()["settings"]["unitName"]
+    with pytest.raises(ValueError):
+        settings.update(
+            {
+                "settings": {"unitName": "Jangan Tersimpan"},
+                "budgetParameters": {"monthlyAllocationCeiling": 0},
+            },
+            actor="user-kepala",
+        )
+    assert settings.get()["settings"]["unitName"] == before_name

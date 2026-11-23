@@ -9,6 +9,8 @@
  * Never stores real passwords, JWT secrets, or Supabase keys in localStorage.
  */
 
+import { canPerformAction, ROLES } from '../utils/permissions.js';
+
 const DEMO_DB_KEY = 'dapurgizi_demo_db_v1';
 const DEMO_SESSION_KEY = 'dapurgizi_demo_session_v1';
 
@@ -737,6 +739,311 @@ function fail(errorMsg) {
   };
 }
 
+const STRICT_ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function isValidIsoDate(value) {
+  const s = String(value || '').trim();
+  if (!STRICT_ISO_DATE_RE.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+function getValidDemoSession() {
+  try {
+    const raw = localStorage.getItem(DEMO_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.user) return null;
+    if (parsed.expiresAt) {
+      const exp = Date.parse(parsed.expiresAt);
+      if (Number.isNaN(exp) || exp <= Date.now()) {
+        localStorage.removeItem(DEMO_SESSION_KEY);
+        return null;
+      }
+    }
+    return parsed;
+  } catch (_) {
+    return null;
+  }
+}
+
+function requireDemoSession() {
+  const session = getValidDemoSession();
+  if (!session) {
+    return { error: fail('Sesi aktif tidak ditemukan atau telah berakhir. Silakan login kembali.') };
+  }
+  return { session };
+}
+
+function requireDemoAccess(actionKey) {
+  const auth = requireDemoSession();
+  if (auth.error) return auth;
+  if (actionKey && !canPerformAction(auth.session.user.role, actionKey)) {
+    return {
+      error: fail(`Peran '${auth.session.user.role}' tidak memiliki izin untuk aksi ini (${actionKey}).`)
+    };
+  }
+  return auth;
+}
+
+const UNIT_TO_GRAM_FACTORS = {
+  g: 1.0,
+  gr: 1.0,
+  gram: 1.0,
+  grams: 1.0,
+  kg: 1000.0,
+  kilogram: 1000.0,
+  mg: 0.001,
+  miligram: 0.001,
+  ons: 100.0
+};
+
+const TKPI_STOPWORDS = new Set([
+  'segar', 'tanpa', 'lokal', 'potong', 'murni', 'ras', 'varietas', 'giling',
+  'medium', 'putih', 'merah', 'kuning', 'dan', 'dengan', 'di', 'ke', 'dari',
+  'untuk', 'yg', 'yang', 'mentah', 'masak', 'rebus', 'goreng', 'asli'
+]);
+
+const TKPI_2019_ITEMS = [
+  { code: 'TKPI-A001', name: 'Beras giling medium', aliases: ['beras medium', 'beras', 'nasi', 'nasi putih', 'beras medium segar'], energyKcal: 360.0, proteinG: 6.8, fatG: 0.7, carbsG: 78.9, bddPct: 100.0 },
+  { code: 'TKPI-B001', name: 'Daging ayam ras fillet segar', aliases: ['daging ayam', 'ayam potong', 'ayam', 'ayam potong segar', 'dada ayam', 'fillet ayam'], energyKcal: 298.0, proteinG: 18.2, fatG: 25.0, carbsG: 0.0, bddPct: 100.0 },
+  { code: 'TKPI-B002', name: 'Telur ayam ras segar', aliases: ['telur ayam', 'telur', 'telur rebus', 'telur ayam negeri', 'telur ceplok'], energyKcal: 154.0, proteinG: 12.4, fatG: 10.8, carbsG: 0.7, bddPct: 90.0 },
+  { code: 'TKPI-B003', name: 'Daging sapi segar has dalam', aliases: ['daging sapi', 'daging sapi segar', 'daging sapi has dalam', 'semur sapi'], energyKcal: 201.0, proteinG: 18.8, fatG: 14.0, carbsG: 0.0, bddPct: 100.0 },
+  { code: 'TKPI-C001', name: 'Ikan kembung segar', aliases: ['ikan kembung', 'ikan kembung segar fillet', 'pesmol kembung'], energyKcal: 112.0, proteinG: 21.4, fatG: 2.3, carbsG: 0.0, bddPct: 80.0 },
+  { code: 'TKPI-C002', name: 'Ikan patin / dori fillet segar', aliases: ['ikan dori', 'fillet ikan dori tanpa duri', 'ikan patin', 'fillet dori'], energyKcal: 97.0, proteinG: 16.0, fatG: 3.0, carbsG: 0.0, bddPct: 100.0 },
+  { code: 'TKPI-D001', name: 'Tahu kedelai segar', aliases: ['tahu', 'tahu putih', 'tahu kedelai', 'perkedel tahu'], energyKcal: 80.0, proteinG: 10.9, fatG: 4.7, carbsG: 0.8, bddPct: 100.0 },
+  { code: 'TKPI-D002', name: 'Tempe kedelai murni', aliases: ['tempe', 'tempe kedelai', 'tempe kedelai lokal', 'tempe orek', 'orek tempe'], energyKcal: 201.0, proteinG: 20.8, fatG: 8.8, carbsG: 13.5, bddPct: 100.0 },
+  { code: 'TKPI-E001', name: 'Wortel segar', aliases: ['wortel', 'wortel segar'], energyKcal: 36.0, proteinG: 1.0, fatG: 0.6, carbsG: 7.9, bddPct: 88.0 },
+  { code: 'TKPI-E002', name: 'Brokoli segar', aliases: ['brokoli', 'brokoli segar'], energyKcal: 34.0, proteinG: 2.8, fatG: 0.4, carbsG: 6.6, bddPct: 75.0 },
+  { code: 'TKPI-E003', name: 'Bayam segar', aliases: ['bayam', 'sayur bayam', 'sayur bening bayam jagung'], energyKcal: 16.0, proteinG: 0.9, fatG: 0.4, carbsG: 2.9, bddPct: 71.0 },
+  { code: 'TKPI-E004', name: 'Labu siam segar', aliases: ['labu siam', 'labu siam & kacang panjang', 'sayur lodeh'], energyKcal: 26.0, proteinG: 0.6, fatG: 0.1, carbsG: 6.7, bddPct: 83.0 },
+  { code: 'TKPI-F001', name: 'Pisang barangan segar', aliases: ['pisang barangan', 'pisang', 'pisang segar'], energyKcal: 128.0, proteinG: 1.2, fatG: 0.2, carbsG: 31.8, bddPct: 68.0 },
+  { code: 'TKPI-F002', name: 'Pepaya kalifornia segar', aliases: ['pepaya', 'pepaya kalifornia', 'pepaya kalifornia potong'], energyKcal: 46.0, proteinG: 0.5, fatG: 0.1, carbsG: 12.2, bddPct: 75.0 },
+  { code: 'TKPI-F003', name: 'Semangka merah segar', aliases: ['semangka', 'semangka merah', 'semangka merah tanpa biji'], energyKcal: 28.0, proteinG: 0.5, fatG: 0.2, carbsG: 6.9, bddPct: 46.0 },
+  { code: 'TKPI-F004', name: 'Melon hijau segar', aliases: ['melon', 'melon hijau', 'melon hijau segar'], energyKcal: 37.0, proteinG: 0.6, fatG: 0.1, carbsG: 8.2, bddPct: 70.0 },
+  { code: 'TKPI-F005', name: 'Jeruk manis berastagi segar', aliases: ['jeruk', 'jeruk manis', 'jeruk manis berastagi'], energyKcal: 45.0, proteinG: 0.9, fatG: 0.2, carbsG: 11.2, bddPct: 72.0 },
+  { code: 'TKPI-G001', name: 'Minyak kelapa sawit', aliases: ['minyak goreng', 'minyak kelapa sawit', 'minyak sawit', 'minyak'], energyKcal: 884.0, proteinG: 0.0, fatG: 100.0, carbsG: 0.0, bddPct: 100.0 }
+];
+
+function findDemoTkpiItem(name, code) {
+  if (code) {
+    const cleanCode = String(code).trim().toUpperCase();
+    const byCode = TKPI_2019_ITEMS.find((it) => it.code === cleanCode);
+    if (byCode) return byCode;
+  }
+  const query = String(name || '').trim().toLowerCase();
+  if (!query) return null;
+
+  for (const item of TKPI_2019_ITEMS) {
+    if (item.name.toLowerCase() === query || item.aliases.some((a) => a.toLowerCase() === query)) {
+      return item;
+    }
+  }
+
+  const tokens = new Set((query.match(/[a-z0-9]+/g) || []).filter((w) => !TKPI_STOPWORDS.has(w) && w.length > 2));
+  if (!tokens.size) return null;
+
+  let best = null;
+  let maxOverlap = 0;
+  for (const item of TKPI_2019_ITEMS) {
+    const keys = [item.name.toLowerCase(), ...item.aliases.map((a) => a.toLowerCase())];
+    for (const k of keys) {
+      const kTokens = (k.match(/[a-z0-9]+/g) || []).filter((w) => !TKPI_STOPWORDS.has(w) && w.length > 2);
+      const overlap = kTokens.filter((t) => tokens.has(t)).length;
+      if (overlap > maxOverlap) {
+        maxOverlap = overlap;
+        best = item;
+      }
+    }
+  }
+  return maxOverlap >= 1 ? best : null;
+}
+
+function calculateDemoNutrition(payload = {}) {
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('Payload perhitungan nutrisi tidak boleh kosong.');
+  }
+  const ingredients = payload.ingredients;
+  if (!Array.isArray(ingredients)) {
+    throw new Error("Field 'ingredients' wajib berupa array/list bahan makanan.");
+  }
+  const rawPortions = payload.portions ?? 1;
+  const portions = Number.parseInt(String(rawPortions), 10);
+  if (!Number.isFinite(portions) || Number(rawPortions) !== portions || portions < 1) {
+    throw new Error('Jumlah porsi (portions) minimal 1 bilangan bulat.');
+  }
+  const applyBdd = payload.applyEdiblePortion !== false;
+  const r1 = (n) => Math.round(n * 10) / 10;
+  const r2 = (n) => Math.round(n * 100) / 100;
+
+  let cal = 0;
+  let pro = 0;
+  let carb = 0;
+  let fat = 0;
+  let gross = 0;
+  let edible = 0;
+  let allVerified = true;
+  const breakdown = [];
+  const unverified = [];
+  const codes = [];
+
+  ingredients.forEach((ing, idx) => {
+    if (!ing || typeof ing !== 'object') {
+      throw new Error(`Bahan #${idx + 1} harus berupa objek bahan pangan.`);
+    }
+    const rawName = String(ing.name || ing.foodName || '').trim();
+    if (!rawName) {
+      throw new Error(`Bahan #${idx + 1} tidak memiliki nama.`);
+    }
+    const rawAmt = ing.amountGr ?? ing.grams ?? ing.weightGrams ?? ing.amount;
+    if (rawAmt === null || rawAmt === undefined || typeof rawAmt === 'boolean') {
+      throw new Error(`Bahan '${rawName}' tidak memiliki nilai gramasi valid.`);
+    }
+    const amt = Number(rawAmt);
+    if (!Number.isFinite(amt) || amt < 0) {
+      throw new Error(`Bahan '${rawName}' tidak boleh memiliki gramasi negatif atau tidak valid.`);
+    }
+    const unitStr = String(ing.unit ?? '').trim().toLowerCase() || 'gr';
+    if (!(unitStr in UNIT_TO_GRAM_FACTORS)) {
+      throw new Error(`Satuan '${unitStr}' pada '${rawName}' tidak dikenali.`);
+    }
+    const grossGr = amt * UNIT_TO_GRAM_FACTORS[unitStr];
+    const comp = findDemoTkpiItem(rawName, ing.code || ing.foodCompositionId);
+
+    if (!comp) {
+      allVerified = false;
+      unverified.push(rawName);
+      gross += grossGr;
+      edible += grossGr;
+      breakdown.push({
+        name: rawName,
+        code: null,
+        role: ing.role || '-',
+        grossWeightGram: r2(grossGr),
+        edibleWeightGram: r2(grossGr),
+        caloriesKcal: 0,
+        proteinGram: 0,
+        carbsGram: 0,
+        fatGram: 0,
+        isVerified: false,
+        source: 'TIDAK DITEMUKAN / BELUM TERVERIFIKASI'
+      });
+      return;
+    }
+
+    const edibleGr = applyBdd ? grossGr * (comp.bddPct / 100) : grossGr;
+    const scale = edibleGr / 100;
+    const iCal = scale * comp.energyKcal;
+    const iPro = scale * comp.proteinG;
+    const iCarb = scale * comp.carbsG;
+    const iFat = scale * comp.fatG;
+
+    cal += iCal;
+    pro += iPro;
+    carb += iCarb;
+    fat += iFat;
+    gross += grossGr;
+    edible += edibleGr;
+    if (!codes.includes(comp.code)) codes.push(comp.code);
+
+    breakdown.push({
+      name: rawName,
+      matchedName: comp.name,
+      code: comp.code,
+      role: ing.role || '-',
+      grossWeightGram: r2(grossGr),
+      edibleWeightGram: r2(edibleGr),
+      bddPct: comp.bddPct,
+      caloriesKcal: r2(iCal),
+      proteinGram: r2(iPro),
+      carbsGram: r2(iCarb),
+      fatGram: r2(iFat),
+      isVerified: true,
+      source: 'Tabel Komposisi Pangan Indonesia (TKPI) - Kemenkes RI 2019'
+    });
+  });
+
+  const perPortion = {
+    caloriesKcal: r1(cal),
+    proteinGram: r1(pro),
+    carbsGram: r1(carb),
+    fatGram: r1(fat),
+    grossWeightGram: r1(gross),
+    edibleWeightGram: r1(edible)
+  };
+  return {
+    perPortion,
+    batchTotal: {
+      portions,
+      caloriesKcal: r1(perPortion.caloriesKcal * portions),
+      proteinGram: r1(perPortion.proteinGram * portions),
+      carbsGram: r1(perPortion.carbsGram * portions),
+      fatGram: r1(perPortion.fatGram * portions),
+      totalWeightGram: r1(perPortion.grossWeightGram * portions)
+    },
+    breakdown,
+    isVerified: allVerified && breakdown.length > 0,
+    unverifiedIngredients: unverified,
+    sources: codes.length
+      ? [{ sourceName: 'Tabel Komposisi Pangan Indonesia (TKPI)', edition: 'Kemenkes RI 2019', code: codes[0], codes }]
+      : []
+  };
+}
+
+function validateDemoBudgetParams(currentParams, payload) {
+  const merged = { ...currentParams, ...payload };
+  const requiredText = ['configLabel', 'referenceSource', 'effectiveDate'];
+  for (const key of requiredText) {
+    if (!String(merged[key] || '').trim()) {
+      return { error: `'${key}' wajib diisi.` };
+    }
+  }
+  if (!isValidIsoDate(merged.effectiveDate)) {
+    return { error: "'effectiveDate' harus berformat YYYY-MM-DD yang valid." };
+  }
+  const numKeys = [
+    'monthlyAllocationCeiling',
+    'standardFoodCostCeilingPerPortion',
+    'standardOperationalCostCeilingPerPortion',
+    'dailyFacilityIncentiveRate',
+    'targetDailyPortionsBaseline',
+    'effectiveServiceDaysInMonth',
+    'warningThresholdPercent'
+  ];
+  const cleaned = { ...merged };
+  for (const key of numKeys) {
+    if (merged[key] === undefined || merged[key] === null || merged[key] === '' || typeof merged[key] === 'boolean') {
+      return { error: `Nilai '${key}' wajib berupa angka.` };
+    }
+    const num = Number(merged[key]);
+    if (!Number.isFinite(num) || num < 0) {
+      return { error: `Nilai '${key}' tidak boleh negatif atau tidak valid.` };
+    }
+    cleaned[key] = Math.round(num);
+  }
+  if (cleaned.monthlyAllocationCeiling <= 0) {
+    return { error: "'monthlyAllocationCeiling' harus lebih besar dari nol." };
+  }
+  if (cleaned.effectiveServiceDaysInMonth > 31) {
+    return { error: "'effectiveServiceDaysInMonth' maksimal 31 hari." };
+  }
+  if (cleaned.warningThresholdPercent > 100) {
+    return { error: "'warningThresholdPercent' harus 0–100." };
+  }
+  return { data: cleaned };
+}
+
+function toCsvContent(headers, rows) {
+  const escape = (val) => {
+    const str = String(val ?? '');
+    if (/[",\r\n]/.test(str)) return `"${str.replace(/"/g, '""')}"`;
+    return str;
+  };
+  return '\uFEFF' + [headers, ...rows].map((row) => row.map(escape).join(',')).join('\r\n');
+}
+
 export const mockApiHandlers = {
   // ─── A. AUTHENTICATION ───
   async auth_login(payload = {}) {
@@ -757,9 +1064,13 @@ export const mockApiHandlers = {
     }
 
     if (user.status !== 'Aktif') {
-      return fail('Akun pengguna ini sedang berstatus Nonaktif. Hubungi Kepala SPPG.');
+      return fail(`Akun pengguna ini sedang berstatus '${user.status}'. Hubungi Kepala SPPG.`);
     }
 
+    user.lastLogin = new Date().toISOString();
+    saveDemoDatabase(db);
+
+    const ttlHours = remember ? 168 : 8;
     const sessionObj = {
       user: {
         id: user.id,
@@ -771,7 +1082,7 @@ export const mockApiHandlers = {
       },
       isDemo: true,
       remember,
-      expiresAt: new Date(Date.now() + 8 * 3600 * 1000).toISOString()
+      expiresAt: new Date(Date.now() + ttlHours * 3600 * 1000).toISOString()
     };
 
     try {
@@ -789,14 +1100,7 @@ export const mockApiHandlers = {
   },
 
   async auth_get_session() {
-    try {
-      const raw = localStorage.getItem(DEMO_SESSION_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && parsed.user) return ok(parsed);
-      }
-    } catch (_) {}
-    return ok(null);
+    return ok(getValidDemoSession());
   },
 
   async auth_reset_password(payload = {}) {
@@ -814,9 +1118,12 @@ export const mockApiHandlers = {
 
   // ─── B. DASHBOARD (Dynamically Computed from Data Layer) ───
   async dashboard_get_summary(payload = {}) {
+    const auth = requireDemoSession();
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     const targetDate = payload.date || '2026-11-12';
     const todayProd = db.productions.find((p) => p.date === targetDate) || db.productions[db.productions.length - 1];
+    const effectiveDistDate = todayProd ? todayProd.date : targetDate;
     const activeBeneficiaries = db.beneficiaries.filter((b) => b.status === 'Aktif').length;
     const params = db.budgetParameters;
 
@@ -837,8 +1144,11 @@ export const mockApiHandlers = {
       qcPassed: p.qcPassedPortions
     }));
 
-    // Distribution breakdown today
-    const todayDistributions = db.distributions.filter((d) => d.date === targetDate);
+    // Distribution breakdown today (fallback aligned to effective production date)
+    let todayDistributions = db.distributions.filter((d) => d.date === targetDate);
+    if (!todayDistributions.length && effectiveDistDate !== targetDate) {
+      todayDistributions = db.distributions.filter((d) => d.date === effectiveDistDate);
+    }
     const totalDispatched = todayDistributions.reduce((acc, d) => acc + Number(d.dispatchedPortions || 0), 0);
     const totalReceived = todayDistributions.reduce((acc, d) => acc + Number(d.receivedPortions || 0), 0);
 
@@ -861,6 +1171,7 @@ export const mockApiHandlers = {
       kpis: {
         totalPortionsToday,
         plannedPortionsToday,
+        todayBatchCode: todayProd ? todayProd.batchCode : null,
         portionFulfillmentPct: plannedPortionsToday > 0 ? (totalPortionsToday / plannedPortionsToday) * 100 : 0,
         activeBeneficiaries,
         totalRegisteredBeneficiaries: db.beneficiaries.length,
@@ -937,6 +1248,8 @@ export const mockApiHandlers = {
 
   // ─── C. BENEFICIARY MANAGEMENT ───
   async beneficiaries_list(payload = {}) {
+    const auth = requireDemoSession();
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     let list = [...db.beneficiaries];
 
@@ -969,6 +1282,8 @@ export const mockApiHandlers = {
   },
 
   async beneficiaries_create(payload = {}) {
+    const auth = requireDemoAccess('canManageBeneficiaries');
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     const newId = `BNF-${1001 + db.beneficiaries.length + Math.floor(Math.random() * 90)}`;
     const record = {
@@ -988,6 +1303,8 @@ export const mockApiHandlers = {
   },
 
   async beneficiaries_update(payload = {}) {
+    const auth = requireDemoAccess('canManageBeneficiaries');
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     const idx = db.beneficiaries.findIndex((b) => b.id === payload.id);
     if (idx === -1) return fail('Data penerima manfaat tidak ditemukan.');
@@ -1000,6 +1317,8 @@ export const mockApiHandlers = {
   },
 
   async beneficiaries_delete(payload = {}) {
+    const auth = requireDemoAccess('canManageBeneficiaries');
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     const idx = db.beneficiaries.findIndex((b) => b.id === payload.id);
     if (idx === -1) return fail('Data penerima manfaat tidak ditemukan.');
@@ -1009,6 +1328,8 @@ export const mockApiHandlers = {
   },
 
   async beneficiaries_import(payload = {}) {
+    const auth = requireDemoAccess('canManageBeneficiaries');
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     const records = Array.isArray(payload.records) ? payload.records : [];
     if (!records.length) return fail('Tidak ada baris valid untuk diimpor.');
@@ -1034,6 +1355,8 @@ export const mockApiHandlers = {
 
   // ─── D. MENU & NUTRITION ───
   async menus_list(payload = {}) {
+    const auth = requireDemoSession();
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     let items = [...db.menus].sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0));
     if (payload.weekLabel && payload.weekLabel !== 'ALL') {
@@ -1042,7 +1365,19 @@ export const mockApiHandlers = {
     return ok({ items });
   },
 
+  async nutrition_calculate(payload = {}) {
+    const auth = requireDemoSession();
+    if (auth.error) return auth.error;
+    try {
+      return ok(calculateDemoNutrition(payload));
+    } catch (err) {
+      return fail(err.message);
+    }
+  },
+
   async menus_create(payload = {}) {
+    const auth = requireDemoAccess('canManageMenus');
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     const newMenu = {
       id: `MNU-W46-0${db.menus.length + 1}`,
@@ -1076,6 +1411,8 @@ export const mockApiHandlers = {
   },
 
   async menus_update(payload = {}) {
+    const auth = requireDemoAccess('canManageMenus');
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     const idx = db.menus.findIndex((m) => m.id === payload.id);
     if (idx === -1) return fail('Menu tidak ditemukan.');
@@ -1085,6 +1422,8 @@ export const mockApiHandlers = {
   },
 
   async menus_submit_for_review(payload = {}) {
+    const auth = requireDemoAccess('canManageMenus');
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     const idx = db.menus.findIndex((m) => m.id === payload.id);
     if (idx === -1) return fail('Menu tidak ditemukan.');
@@ -1095,34 +1434,44 @@ export const mockApiHandlers = {
   },
 
   async menus_review(payload = {}) {
+    const auth = requireDemoAccess('canApproveMenu');
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     const idx = db.menus.findIndex((m) => m.id === payload.id);
     if (idx === -1) return fail('Menu tidak ditemukan.');
     db.menus[idx].status = payload.decision || 'Disetujui'; // 'Disetujui' | 'Perlu Revisi' | 'Ditolak'
-    db.menus[idx].reviewedBy = payload.reviewer || 'Dr. Hendra Wijaya, M.Gz';
+    db.menus[idx].reviewedBy = payload.reviewer || auth.session.user.name;
     db.menus[idx].reviewNotes = payload.reviewNotes || 'Telah diverifikasi.';
     saveDemoDatabase(db);
     return ok(db.menus[idx]);
   },
 
   async menus_reorder(payload = {}) {
+    const auth = requireDemoAccess('canManageMenus');
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     const orderedIds = Array.isArray(payload.orderedIds) ? payload.orderedIds : [];
     orderedIds.forEach((id, i) => {
       const m = db.menus.find((item) => item.id === id);
       if (m) m.orderIndex = i + 1;
     });
+    const sorted = [...db.menus].sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0));
+    db.menus = sorted;
     saveDemoDatabase(db);
-    return ok({ items: db.menus });
+    return ok({ items: sorted });
   },
 
   // ─── E. DAILY PRODUCTION ───
   async production_list() {
+    const auth = requireDemoSession();
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     return ok({ items: db.productions });
   },
 
   async production_create(payload = {}) {
+    const auth = requireDemoAccess('canEditProduction');
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     const newProd = {
       id: `PRD-${String(payload.date || '2026-11-13').replace(/-/g, '')}-${Math.floor(Math.random() * 90 + 10)}`,
@@ -1155,6 +1504,8 @@ export const mockApiHandlers = {
   },
 
   async production_update(payload = {}) {
+    const auth = requireDemoAccess('canEditProduction');
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     const idx = db.productions.findIndex((p) => p.id === payload.id);
     if (idx === -1) return fail('Data produksi tidak ditemukan.');
@@ -1165,6 +1516,8 @@ export const mockApiHandlers = {
 
   // ─── F. BUDGET & INCENTIVES ───
   async budget_get_summary() {
+    const auth = requireDemoSession();
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     const params = db.budgetParameters;
     const productions = db.productions;
@@ -1179,7 +1532,11 @@ export const mockApiHandlers = {
 
     const avgFoodCostPerPortion = totalActualPortions > 0 ? Math.round(foodExpenditure / totalActualPortions) : 0;
     const avgOpCostPerPortion = totalActualPortions > 0 ? Math.round(operationalExpenditure / totalActualPortions) : 0;
-    const avgTotalUnitCost = avgFoodCostPerPortion + avgOpCostPerPortion;
+    const avgTotalUnitCost =
+      totalActualPortions > 0 ? Math.round((foodExpenditure + operationalExpenditure) / totalActualPortions) : 0;
+    const monthlyCeiling = Number(params.monthlyAllocationCeiling || 0);
+    const warningThreshold = Number(params.warningThresholdPercent ?? 90);
+    const monthlyUtilizationPct = monthlyCeiling > 0 ? Math.round((totalExpenditure / monthlyCeiling) * 1000) / 10 : 0;
 
     const history = productions.map((p) => {
       const incentive = p.isEffectiveServiceDay ? Number(params.dailyFacilityIncentiveRate || 0) : 0;
@@ -1216,23 +1573,36 @@ export const mockApiHandlers = {
         avgFoodCostPerPortion,
         avgOpCostPerPortion,
         avgTotalUnitCost,
-        remainingMonthlyBudget: Math.max(0, Number(params.monthlyAllocationCeiling) - totalExpenditure)
+        remainingMonthlyBudget: Math.max(0, monthlyCeiling - totalExpenditure),
+        monthlyUtilizationPct,
+        monthlyWarningTriggered: monthlyCeiling > 0 && monthlyUtilizationPct >= warningThreshold,
+        monthlyCeilingExceeded: monthlyCeiling > 0 && totalExpenditure > monthlyCeiling
       },
       history
     });
   },
 
   async budget_calculate(payload = {}) {
+    const auth = requireDemoSession();
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     const params = db.budgetParameters;
-    const portions = Math.max(0, Number(payload.servedPortions ?? 2960));
-    const foodUnit = Math.max(0, Number(payload.foodCostPerPortion ?? params.standardFoodCostCeilingPerPortion));
-    const opUnit = Math.max(0, Number(payload.opCostPerPortion ?? params.standardOperationalCostCeilingPerPortion));
+    const portions = Number(payload.servedPortions ?? 2960);
+    const foodUnit = Number(payload.foodCostPerPortion ?? params.standardFoodCostCeilingPerPortion);
+    const opUnit = Number(payload.opCostPerPortion ?? params.standardOperationalCostCeilingPerPortion);
     const isEffectiveDay = payload.isEffectiveServiceDay !== false;
-    const effectiveDaysCount = Math.max(1, Number(payload.daysCount ?? 1));
+    const effectiveDaysCount = Number(payload.daysCount ?? 1);
+    if (
+      !Number.isInteger(portions) || portions < 0 ||
+      !Number.isInteger(effectiveDaysCount) || effectiveDaysCount < 1 ||
+      !Number.isFinite(foodUnit) || foodUnit < 0 ||
+      !Number.isFinite(opUnit) || opUnit < 0
+    ) {
+      return fail('Parameter kalkulator anggaran tidak valid.');
+    }
 
-    const foodTotal = portions * foodUnit * effectiveDaysCount;
-    const opTotal = portions * opUnit * effectiveDaysCount;
+    const foodTotal = Math.round(portions * foodUnit * effectiveDaysCount);
+    const opTotal = Math.round(portions * opUnit * effectiveDaysCount);
     const incentiveTotal = isEffectiveDay ? Number(params.dailyFacilityIncentiveRate) * effectiveDaysCount : 0;
     const grandTotal = foodTotal + opTotal + incentiveTotal;
     const combinedUnitCost = foodUnit + opUnit;
@@ -1256,31 +1626,48 @@ export const mockApiHandlers = {
   },
 
   async budget_get_parameters() {
+    const auth = requireDemoSession();
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     return ok(db.budgetParameters);
   },
 
   async budget_update_parameters(payload = {}) {
+    const auth = requireDemoAccess('canConfigureBudget');
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
-    db.budgetParameters = {
-      ...db.budgetParameters,
-      ...payload
-    };
+    const validated = validateDemoBudgetParams(db.budgetParameters, payload);
+    if (validated.error) return fail(validated.error);
+    db.budgetParameters = validated.data;
     saveDemoDatabase(db);
     return ok(db.budgetParameters);
   },
 
   // ─── G. DISTRIBUTION ───
   async distributions_list(payload = {}) {
+    const auth = requireDemoSession();
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     let items = [...db.distributions];
     if (payload.date && payload.date !== 'ALL') {
       items = items.filter((d) => d.date === payload.date);
     }
+    if (payload.status && payload.status !== 'ALL') {
+      items = items.filter((d) => d.status === payload.status);
+    }
     return ok({ items });
   },
 
   async distributions_create(payload = {}) {
+    const auth = requireDemoAccess('canConfirmDistribution');
+    if (auth.error) return auth.error;
+    if (payload.status === 'Diterima') {
+      return fail("Status 'Diterima' hanya dapat ditetapkan melalui konfirmasi serah terima.");
+    }
+    const dispatched = Number(payload.dispatchedPortions ?? 300);
+    if (!Number.isInteger(dispatched) || dispatched <= 0) {
+      return fail('Jumlah porsi dikirim harus berupa bilangan bulat positif.');
+    }
     const db = getDemoDatabase();
     const newDist = {
       id: `DST-20261112-0${db.distributions.length + 1}`,
@@ -1293,7 +1680,7 @@ export const mockApiHandlers = {
       departureTime: payload.departureTime || '07:15 WIB',
       etaTime: payload.etaTime || '07:45 WIB',
       receivedTime: '-',
-      dispatchedPortions: Number(payload.dispatchedPortions) || 300,
+      dispatchedPortions: dispatched,
       receivedPortions: 0,
       status: payload.status || 'Siap Kirim',
       receiverName: '-',
@@ -1305,21 +1692,45 @@ export const mockApiHandlers = {
   },
 
   async distributions_update(payload = {}) {
+    const auth = requireDemoAccess('canConfirmDistribution');
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     const idx = db.distributions.findIndex((d) => d.id === payload.id);
     if (idx === -1) return fail('Jadwal distribusi tidak ditemukan.');
+    if (payload.status === 'Diterima') {
+      return fail("Gunakan endpoint konfirmasi serah terima untuk mengubah status menjadi 'Diterima'.");
+    }
+    if (
+      db.distributions[idx].status === 'Diterima' &&
+      payload.dispatchedPortions !== undefined &&
+      Number(payload.dispatchedPortions) !== db.distributions[idx].dispatchedPortions
+    ) {
+      return fail('Jumlah porsi kirim tidak dapat diubah setelah serah terima dikonfirmasi.');
+    }
+    if (payload.dispatchedPortions !== undefined) {
+      const nextDisp = Number(payload.dispatchedPortions);
+      if (!Number.isInteger(nextDisp) || nextDisp <= 0) {
+        return fail('Jumlah porsi dikirim harus berupa bilangan bulat positif.');
+      }
+    }
     db.distributions[idx] = { ...db.distributions[idx], ...payload };
     saveDemoDatabase(db);
     return ok(db.distributions[idx]);
   },
 
   async distributions_confirm_receipt(payload = {}) {
+    const auth = requireDemoAccess('canConfirmDistribution');
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     const idx = db.distributions.findIndex((d) => d.id === payload.id);
     if (idx === -1) return fail('Data pengiriman tidak ditemukan.');
     const item = db.distributions[idx];
+    const received = Number(payload.receivedPortions ?? item.dispatchedPortions);
+    if (!Number.isInteger(received) || received < 0 || received > item.dispatchedPortions) {
+      return fail(`Porsi diterima harus bilangan bulat antara 0 dan ${item.dispatchedPortions}.`);
+    }
     item.status = 'Diterima';
-    item.receivedPortions = Number(payload.receivedPortions ?? item.dispatchedPortions);
+    item.receivedPortions = received;
     item.receiverName = String(payload.receiverName || 'Petugas Penerima Sekolah').trim();
     item.receivedTime = payload.receivedTime || '07:35 WIB';
     item.notes = String(payload.notes || item.notes).trim();
@@ -1329,6 +1740,8 @@ export const mockApiHandlers = {
 
   // ─── H. FOOD SAFETY (Hygiene, SLHS, Incidents, Food Waste) ───
   async hygiene_get_checklist() {
+    const auth = requireDemoSession();
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     return ok({
       checklist: db.hygieneChecklist,
@@ -1339,15 +1752,16 @@ export const mockApiHandlers = {
   },
 
   async hygiene_save_checklist(payload = {}) {
+    const auth = requireDemoAccess('canEditHygiene');
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     if (Array.isArray(payload.items)) {
       db.hygieneChecklist.items = payload.items;
     } else if (payload.itemId) {
       const target = db.hygieneChecklist.items.find((i) => i.id === payload.itemId);
-      if (target) {
-        target.checked = Boolean(payload.checked);
-        if (payload.notes !== undefined) target.notes = payload.notes;
-      }
+      if (!target) return fail('Item daftar periksa higienitas tidak ditemukan.');
+      target.checked = Boolean(payload.checked);
+      if (payload.notes !== undefined) target.notes = payload.notes;
     }
     db.hygieneChecklist.lastUpdated = new Date().toISOString();
     saveDemoDatabase(db);
@@ -1355,11 +1769,15 @@ export const mockApiHandlers = {
   },
 
   async slhs_list() {
+    const auth = requireDemoSession();
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     return ok({ items: db.slhsCertificates });
   },
 
   async incidents_create(payload = {}) {
+    const auth = requireDemoAccess('canEditHygiene');
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     const newInc = {
       id: `INC-20261112-0${db.incidents.length + 1}`,
@@ -1367,7 +1785,7 @@ export const mockApiHandlers = {
       title: String(payload.title || '').trim(),
       severity: payload.severity || 'Sedang',
       location: String(payload.location || 'Dapur Utama SPPG').trim(),
-      reportedBy: payload.reportedBy || 'Rina Kartika, S.KM',
+      reportedBy: payload.reportedBy || auth.session.user.name,
       status: payload.status || 'Investigasi',
       actionTaken: String(payload.actionTaken || '').trim()
     };
@@ -1377,13 +1795,27 @@ export const mockApiHandlers = {
   },
 
   async food_waste_create(payload = {}) {
+    const auth = requireDemoAccess('canEditHygiene');
+    if (auth.error) return auth.error;
+    const dateStr = String(payload.date || '').trim();
+    if (!dateStr || !isValidIsoDate(dateStr)) {
+      return fail('Tanggal pencatatan food waste wajib diisi dengan format YYYY-MM-DD yang valid.');
+    }
+    const weight = Number(payload.weightKg);
+    if (!Number.isFinite(weight) || Math.round(weight * 100) / 100 <= 0) {
+      return fail('Berat sisa pangan (weightKg) harus lebih dari nol.');
+    }
+    const pct = Number(payload.percentageOfBatch ?? 0.8);
+    if (!Number.isFinite(pct) || pct < 0) {
+      return fail('Persentase sisa pangan tidak valid.');
+    }
     const db = getDemoDatabase();
     const newWaste = {
       id: `WST-20261112-0${db.foodWaste.length + 1}`,
-      date: payload.date || '2026-11-12',
+      date: dateStr,
       category: payload.category || 'Sisa Konsumsi Sekolah (Plate Waste)',
-      weightKg: Number(payload.weightKg) || 0,
-      percentageOfBatch: Number(payload.percentageOfBatch) || 0.8,
+      weightKg: Math.round(weight * 100) / 100,
+      percentageOfBatch: Math.round(pct * 100) / 100,
       handlingMethod: payload.handlingMethod || 'Pengolahan Kompos Organik Mitra Bank Sampah Medan',
       notes: String(payload.notes || '').trim()
     };
@@ -1394,122 +1826,176 @@ export const mockApiHandlers = {
 
   // ─── I. REPORTS & EXPORT ───
   async reports_generate(payload = {}) {
+    const auth = requireDemoSession();
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
-    const type = payload.reportType || 'production';
-    const startDate = payload.startDate || '2026-11-01';
-    const endDate = payload.endDate || '2026-11-30';
+    const rawType = String(payload.reportType || 'production').trim();
+    const type = rawType === 'food_safety' ? 'food-safety' : rawType;
+    const supported = new Set(['production', 'beneficiaries', 'financial', 'distribution', 'food-safety']);
+    if (!supported.has(type)) {
+      return fail(`Jenis laporan '${type}' tidak didukung.`);
+    }
+
+    const startDate = String(payload.startDate ?? '2026-11-01').trim();
+    const endDate = String(payload.endDate ?? '2026-11-30').trim();
+    if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate)) {
+      return fail('Format tanggal laporan tidak valid (gunakan YYYY-MM-DD).');
+    }
+    if (startDate > endDate) {
+      return fail('Tanggal awal tidak boleh lebih besar dari tanggal akhir.');
+    }
 
     if (type === 'production') {
-      const rows = db.productions.filter((p) => p.date >= startDate && p.date <= endDate);
+      const filtered = db.productions.filter((p) => p.date >= startDate && p.date <= endDate);
+      const rows = filtered.map((p) => [
+        p.date,
+        p.batchCode,
+        p.menuName,
+        p.isEffectiveServiceDay ? 'Ya' : 'Tidak',
+        p.plannedPortions,
+        p.actualPortions,
+        p.qcPassedPortions,
+        p.status
+      ]);
       return ok({
         reportType: 'production',
         title: 'Laporan Operasional Produksi Harian SPPG',
         period: `${startDate} s/d ${endDate}`,
+        totalRecords: rows.length,
         headers: ['Tanggal', 'Kode Batch', 'Menu Harian', 'Hari Layanan Efektif', 'Target Porsi', 'Realisasi Porsi', 'Lolos QC', 'Status'],
-        rows: rows.map((p) => [
-          p.date,
-          p.batchCode,
-          p.menuName,
-          p.isEffectiveServiceDay ? 'Ya' : 'Tidak',
-          p.plannedPortions,
-          p.actualPortions,
-          p.qcPassedPortions,
-          p.status
-        ])
+        rows
       });
     }
 
     if (type === 'beneficiaries') {
+      const rows = db.beneficiaries.map((b) => [
+        b.id,
+        b.nik,
+        b.name,
+        b.category,
+        b.institution,
+        b.gradeOrGroup,
+        b.status,
+        b.notes
+      ]);
       return ok({
         reportType: 'beneficiaries',
         title: 'Laporan Rekapitulasi Penerima Manfaat MBG',
         period: `${startDate} s/d ${endDate}`,
+        totalRecords: rows.length,
         headers: ['ID', 'NIK / NISN', 'Nama Lengkap', 'Kategori MBG', 'Sekolah / Posyandu', 'Kelas / Kelompok', 'Status', 'Catatan Gizi/Alergi'],
-        rows: db.beneficiaries.map((b) => [
-          b.id,
-          b.nik,
-          b.name,
-          b.category,
-          b.institution,
-          b.gradeOrGroup,
-          b.status,
-          b.notes
-        ])
+        rows
       });
     }
 
     if (type === 'financial') {
       const params = db.budgetParameters;
+      const filtered = db.productions.filter((p) => p.date >= startDate && p.date <= endDate);
+      const rows = filtered.map((p) => {
+        const inc = p.isEffectiveServiceDay ? Number(params.dailyFacilityIncentiveRate || 0) : 0;
+        const tot = Number(p.foodCostTotal || 0) + Number(p.operationalCostTotal || 0) + inc;
+        return [p.date, p.batchCode, p.actualPortions, p.foodCostTotal, p.operationalCostTotal, inc, tot];
+      });
       return ok({
         reportType: 'financial',
         title: 'Laporan Realisasi Anggaran & Insentif Layanan SPPG',
         period: `${startDate} s/d ${endDate}`,
+        totalRecords: rows.length,
         headers: ['Tanggal', 'Kode Batch', 'Porsi Aktual', 'Belanja Bahan Pangan (Rp)', 'Biaya Operasional (Rp)', 'Insentif Fasilitas (Rp)', 'Total Harian (Rp)'],
-        rows: db.productions.map((p) => {
-          const inc = p.isEffectiveServiceDay ? Number(params.dailyFacilityIncentiveRate || 0) : 0;
-          const tot = Number(p.foodCostTotal || 0) + Number(p.operationalCostTotal || 0) + inc;
-          return [p.date, p.batchCode, p.actualPortions, p.foodCostTotal, p.operationalCostTotal, inc, tot];
-        })
+        rows
       });
     }
 
     if (type === 'distribution') {
+      const filtered = db.distributions.filter((d) => d.date >= startDate && d.date <= endDate);
+      const rows = filtered.map((d) => [
+        d.date,
+        d.routeCode,
+        d.destinationName,
+        d.driverName,
+        d.dispatchedPortions,
+        d.receivedPortions,
+        d.status === 'Diterima' ? Number(d.receivedPortions || 0) - Number(d.dispatchedPortions || 0) : 0,
+        d.status,
+        d.receiverName
+      ]);
       return ok({
         reportType: 'distribution',
         title: 'Laporan Distribusi & Konfirmasi Serah Terima Porsi',
         period: `${startDate} s/d ${endDate}`,
+        totalRecords: rows.length,
         headers: ['Tanggal', 'Kode Rute', 'Tujuan Sekolah/Posyandu', 'Pengemudi & Armada', 'Dikirim (Porsi)', 'Diterima (Porsi)', 'Selisih', 'Status', 'Penerima'],
-        rows: db.distributions.map((d) => [
-          d.date,
-          d.routeCode,
-          d.destinationName,
-          d.driverName,
-          d.dispatchedPortions,
-          d.receivedPortions,
-          d.status === 'Diterima' ? d.dispatchedPortions - d.receivedPortions : 0,
-          d.status,
-          d.receiverName
-        ])
+        rows
       });
     }
 
-    // food-safety
+    const rows = db.hygieneChecklist.items.map((i) => [
+      i.id,
+      i.area,
+      i.parameter,
+      i.checked ? 'Memenuhi Syarat' : 'Menunggu Verifikasi',
+      i.notes
+    ]);
     return ok({
       reportType: 'food-safety',
-      title: 'Laporan Keamanan Pangan, Higienitas & Food Waste',
+      title: 'Laporan Keamanan Pangan, Higienitas & SLHS',
       period: `${startDate} s/d ${endDate}`,
+      totalRecords: rows.length,
       headers: ['Kode Item', 'Area Pengawasan', 'Parameter Standar Sanitasi', 'Status Verifikasi', 'Catatan Inspeksi'],
-      rows: db.hygieneChecklist.items.map((i) => [
-        i.id,
-        i.area,
-        i.parameter,
-        i.checked ? 'Memenuhi Syarat' : 'Menunggu Verifikasi',
-        i.notes
-      ])
+      rows
     });
   },
 
   async reports_export(payload = {}) {
-    return this.reports_generate(payload);
+    const res = await this.reports_generate(payload);
+    if (!res.success) return res;
+    const rep = res.data;
+    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 15);
+    return ok({
+      ...rep,
+      filename: `laporan_${rep.reportType}_${stamp}.csv`,
+      mimeType: 'text/csv;charset=utf-8',
+      content: toCsvContent(rep.headers, rep.rows)
+    });
   },
 
   // ─── J. USER MANAGEMENT ───
   async users_list() {
+    const auth = requireDemoAccess('canManageUsers');
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     return ok({ items: db.users });
   },
 
   async users_create(payload = {}) {
+    const auth = requireDemoAccess('canManageUsers');
+    if (auth.error) return auth.error;
+    const name = String(payload.name || '').trim();
+    const email = String(payload.email || '').trim().toLowerCase();
+    if (!name) return fail("'Nama' wajib diisi.");
+    if (!EMAIL_RE.test(email)) return fail('Format alamat email tidak valid.');
+    const allowedRoles = Object.values(ROLES);
+    const role = payload.role || ROLES.PENGAWAS_GIZI;
+    if (!allowedRoles.includes(role)) return fail(`Peran '${role}' tidak dikenali.`);
+    const status = payload.status || 'Menunggu Aktivasi';
+    if (!['Aktif', 'Nonaktif', 'Menunggu Aktivasi'].includes(status)) {
+      return fail('Status pengguna tidak valid.');
+    }
+
     const db = getDemoDatabase();
+    if (db.users.some((u) => u.email.toLowerCase() === email)) {
+      return fail('Email tersebut sudah terdaftar sebagai pengguna SPPG.');
+    }
+
     const newUser = {
       id: `USR-00${db.users.length + 1}`,
-      name: String(payload.name || '').trim(),
-      email: String(payload.email || '').trim().toLowerCase(),
-      role: payload.role || 'Pengawas Gizi',
-      status: payload.status || 'Aktif',
+      name,
+      email,
+      role,
+      status,
       phone: String(payload.phone || '-').trim(),
       unit: payload.unit || db.meta.sppgUnitName,
-      lastLogin: 'Belum pernah masuk'
+      lastLogin: null
     };
     db.users.push(newUser);
     saveDemoDatabase(db);
@@ -1517,17 +2003,70 @@ export const mockApiHandlers = {
   },
 
   async users_update(payload = {}) {
+    const auth = requireDemoAccess('canManageUsers');
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     const idx = db.users.findIndex((u) => u.id === payload.id);
     if (idx === -1) return fail('Pengguna tidak ditemukan.');
-    db.users[idx] = { ...db.users[idx], ...payload };
+    const current = db.users[idx];
+
+    if (payload.email !== undefined) {
+      const nextEmail = String(payload.email || '').trim().toLowerCase();
+      if (!EMAIL_RE.test(nextEmail)) return fail('Format alamat email tidak valid.');
+      if (nextEmail !== String(current.email || '').toLowerCase()) {
+        return fail('Email login tidak dapat diubah dari aplikasi.');
+      }
+    }
+    if (payload.name !== undefined && !String(payload.name || '').trim()) {
+      return fail("'Nama' wajib diisi.");
+    }
+    if (payload.role !== undefined) {
+      if (!Object.values(ROLES).includes(payload.role)) {
+        return fail(`Peran '${payload.role}' tidak dikenali.`);
+      }
+      if (
+        auth.session.user.id === current.id &&
+        current.role === ROLES.KEPALA_SPPG &&
+        payload.role !== ROLES.KEPALA_SPPG
+      ) {
+        return fail('Kepala SPPG tidak dapat menurunkan perannya sendiri.');
+      }
+    }
+    if (payload.status !== undefined) {
+      if (!['Aktif', 'Nonaktif', 'Menunggu Aktivasi'].includes(payload.status)) {
+        return fail('Status pengguna tidak valid.');
+      }
+      if (auth.session.user.id === current.id && payload.status !== 'Aktif') {
+        return fail('Anda tidak dapat menonaktifkan akun Anda sendiri.');
+      }
+    }
+
+    db.users[idx] = {
+      ...current,
+      ...(payload.name !== undefined ? { name: String(payload.name).trim() } : {}),
+      ...(payload.role !== undefined ? { role: payload.role } : {}),
+      ...(payload.status !== undefined ? { status: payload.status } : {}),
+      ...(payload.phone !== undefined ? { phone: String(payload.phone || '-').trim() } : {}),
+      ...(payload.unit !== undefined ? { unit: String(payload.unit || '').trim() || current.unit } : {})
+    };
     saveDemoDatabase(db);
     return ok(db.users[idx]);
   },
 
   async users_change_password(payload = {}) {
-    if (!payload.newPassword || String(payload.newPassword).length < 6) {
+    const auth = requireDemoSession();
+    if (auth.error) return auth.error;
+    const currentPassword = String(payload.currentPassword || '');
+    const newPassword = String(payload.newPassword || '');
+    if (!currentPassword) return fail('Kata sandi saat ini wajib diisi.');
+    if (currentPassword !== 'demo123' && currentPassword !== 'sppg2026') {
+      return fail('Kata sandi saat ini tidak sesuai.');
+    }
+    if (newPassword.length < 6) {
       return fail('Kata sandi baru minimal 6 karakter.');
+    }
+    if (newPassword === currentPassword) {
+      return fail('Kata sandi baru harus berbeda dari kata sandi saat ini.');
     }
     return ok({
       updated: true,
@@ -1537,6 +2076,8 @@ export const mockApiHandlers = {
 
   // ─── K. NOTIFICATIONS ───
   async notifications_list() {
+    const auth = requireDemoSession();
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     const unreadCount = db.notifications.filter((n) => !n.read).length;
     return ok({
@@ -1546,6 +2087,8 @@ export const mockApiHandlers = {
   },
 
   async notifications_mark_read(payload = {}) {
+    const auth = requireDemoSession();
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     if (payload.markAll) {
       db.notifications.forEach((n) => {
@@ -1564,6 +2107,8 @@ export const mockApiHandlers = {
 
   // ─── L. SETTINGS ───
   async settings_get() {
+    const auth = requireDemoSession();
+    if (auth.error) return auth.error;
     const db = getDemoDatabase();
     return ok({
       settings: db.settings,
@@ -1572,14 +2117,30 @@ export const mockApiHandlers = {
   },
 
   async settings_update(payload = {}) {
+    const auth = requireDemoSession();
+    if (auth.error) return auth.error;
+    if (payload.settings == null && payload.budgetParameters == null) {
+      return fail('Tidak ada pengaturan yang dikirim untuk diperbarui.');
+    }
+    if (payload.settings != null && !canPerformAction(auth.session.user.role, 'canManageSettings')) {
+      return fail('Anda tidak memiliki izin mengubah pengaturan identitas unit.');
+    }
+    if (payload.budgetParameters != null && !canPerformAction(auth.session.user.role, 'canConfigureBudget')) {
+      return fail('Anda tidak memiliki izin mengubah parameter anggaran.');
+    }
+
     const db = getDemoDatabase();
-    if (payload.settings) {
+    let nextBudget = db.budgetParameters;
+    if (payload.budgetParameters != null) {
+      const validated = validateDemoBudgetParams(db.budgetParameters, payload.budgetParameters);
+      if (validated.error) return fail(validated.error);
+      nextBudget = validated.data;
+    }
+    if (payload.settings != null) {
       db.settings = { ...db.settings, ...payload.settings };
       db.meta.sppgUnitName = db.settings.unitName || db.meta.sppgUnitName;
     }
-    if (payload.budgetParameters) {
-      db.budgetParameters = { ...db.budgetParameters, ...payload.budgetParameters };
-    }
+    db.budgetParameters = nextBudget;
     saveDemoDatabase(db);
     return ok({
       settings: db.settings,

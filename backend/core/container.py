@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import importlib
 import threading
-from typing import Any, Callable
+from typing import Any
 
 from backend.auth.provider import AuthProvider
 from backend.auth.service import AuthService
@@ -20,7 +20,8 @@ from backend.database.repository import Repository
 
 # Kontrak service domain (FROZEN PARALLEL DEVELOPMENT CONTRACT bagian 1).
 # Format: nama_domain -> (modul, nama_kelas, {argumen_konstruktor: sumber})
-# sumber "repository" berarti objek repository; selain itu nama service domain.
+# sumber "repository" berarti objek repository (dibungkus adapter domain bila ada);
+# selain itu nama service domain lain.
 DOMAIN_SERVICES: dict[str, tuple[str, str, dict[str, str]]] = {
     "beneficiaries": (
         "backend.services.beneficiaries",
@@ -59,6 +60,16 @@ DOMAIN_SERVICES: dict[str, tuple[str, str, dict[str, str]]] = {
     ),
 }
 
+DOMAIN_ADAPTERS: dict[str, str] = {
+    "beneficiaries": "BeneficiaryRepositoryAdapter",
+    "nutrition": "FoodCompositionRepositoryAdapter",
+    "menus": "MenuRepositoryAdapter",
+    "production": "ProductionRepositoryAdapter",
+    "distribution": "DistributionRepositoryAdapter",
+    "food_safety": "FoodSafetyRepositoryAdapter",
+    "reports": "ReportRepositoryAdapter",
+}
+
 
 class ServiceRegistry:
     """Muat service domain secara lazy agar PR paralel dapat digabung kapan saja."""
@@ -68,6 +79,15 @@ class ServiceRegistry:
         self._cache: dict[str, Any] = {}
         self._lock = threading.RLock()
         self._resolving: set[str] = set()
+
+    def _repository_for(self, domain_name: str) -> Any:
+        repo = self._container.repository
+        adapter_name = DOMAIN_ADAPTERS.get(domain_name)
+        if not adapter_name:
+            return repo
+        adapters_mod = importlib.import_module("backend.database.domain_adapters")
+        adapter_cls = getattr(adapters_mod, adapter_name)
+        return adapter_cls(repo)
 
     def get(self, name: str) -> Any:
         with self._lock:
@@ -96,7 +116,7 @@ class ServiceRegistry:
                 kwargs: dict[str, Any] = {}
                 for arg_name, source in dependencies.items():
                     if source == "repository":
-                        kwargs[arg_name] = self._container.repository
+                        kwargs[arg_name] = self._repository_for(name)
                     else:
                         kwargs[arg_name] = self.get(source)
                 instance = service_class(**kwargs)
@@ -173,7 +193,11 @@ class AppContainer:
                     self.repository.set_access_token(access_token)
                 return self.repository.get("app_users", user_id)
 
-            self._auth_provider = SupabaseAuthProvider(self.client(), load_profile)
+            self._auth_provider = SupabaseAuthProvider(
+                self.client(),
+                load_profile,
+                clear_token_cb=lambda: self.repository.set_access_token(None),
+            )
         return self._auth_provider
 
     # -- service milik Gabriel ----------------------------------------

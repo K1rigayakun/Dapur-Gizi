@@ -30,7 +30,7 @@ export function validateBeneficiaryPayload(data, existingRecords = [], editingId
   const institution = String(data.institution || '').trim();
 
   if (!nik) {
-    errors.nik = 'Nomor identitas (NIK/NISN 16 digit) wajib diisi.';
+    errors.nik = 'Nomor identitas (NIK/NISN 10–16 digit) wajib diisi.';
   } else if (!/^\d{10,16}$/.test(nik)) {
     errors.nik = 'Nomor identitas harus berupa 10–16 digit angka.';
   } else {
@@ -60,9 +60,34 @@ export function validateBeneficiaryPayload(data, existingRecords = [], editingId
   };
 }
 
+function parseCsvLine(line) {
+  const cells = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
 export function parseAndValidateBeneficiaryCSV(csvText, existingRecords = []) {
   const lines = String(csvText || '')
     .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
@@ -75,12 +100,12 @@ export function parseAndValidateBeneficiaryCSV(csvText, existingRecords = []) {
     };
   }
 
-  const headerLine = lines[0].toLowerCase();
-  const headers = headerLine.split(',').map((h) => h.replace(/^"|"$/g, '').trim());
+  const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
   const nikIdx = headers.findIndex((h) => h.includes('nik') || h.includes('nisn') || h.includes('identitas'));
   const nameIdx = headers.findIndex((h) => h.includes('nama') || h.includes('name'));
   const catIdx = headers.findIndex((h) => h.includes('kategori') || h.includes('category'));
   const instIdx = headers.findIndex((h) => h.includes('sekolah') || h.includes('instansi') || h.includes('posyandu') || h.includes('institution'));
+  const gradeIdx = headers.findIndex((h) => h.includes('kelas') || h.includes('kelompok') || h.includes('grade') || h.includes('group'));
   const statusIdx = headers.findIndex((h) => h.includes('status'));
   const allergyIdx = headers.findIndex((h) => h.includes('alergi') || h.includes('catatan') || h.includes('notes'));
 
@@ -92,14 +117,16 @@ export function parseAndValidateBeneficiaryCSV(csvText, existingRecords = []) {
   const duplicateRows = [];
 
   for (let i = 1; i < lines.length; i++) {
-    const cols = lines[i].split(',').map((c) => c.replace(/^"|"$/g, '').trim());
+    const cols = parseCsvLine(lines[i]);
+    const rawStatus = (cols[statusIdx >= 0 ? statusIdx : 4] || 'Aktif').trim() || 'Aktif';
     const rowObj = {
       nik: cols[nikIdx >= 0 ? nikIdx : 0] || '',
       name: cols[nameIdx >= 0 ? nameIdx : 1] || '',
       category: cols[catIdx >= 0 ? catIdx : 2] || '',
       institution: cols[instIdx >= 0 ? instIdx : 3] || '',
-      status: cols[statusIdx >= 0 ? statusIdx : 4] || 'Aktif',
-      notes: cols[allergyIdx >= 0 ? allergyIdx : 5] || 'Tidak ada alergi'
+      gradeOrGroup: gradeIdx >= 0 ? cols[gradeIdx] || 'Reguler' : 'Reguler',
+      status: rawStatus,
+      notes: cols[allergyIdx >= 0 ? allergyIdx : (gradeIdx >= 0 ? 6 : 5)] || 'Tidak ada alergi'
     };
 
     if (!/^\d{10,16}$/.test(rowObj.nik)) {
@@ -118,8 +145,12 @@ export function parseAndValidateBeneficiaryCSV(csvText, existingRecords = []) {
       });
       continue;
     }
-    if (!rowObj.institution) {
-      invalidRows.push({ line: i + 1, row: rowObj, reason: 'Institusi/Sekolah/Posyandu kosong.' });
+    if (!rowObj.institution || rowObj.institution.length < 3) {
+      invalidRows.push({ line: i + 1, row: rowObj, reason: 'Institusi/Sekolah/Posyandu kosong atau kurang dari 3 karakter.' });
+      continue;
+    }
+    if (rowObj.status !== 'Aktif' && rowObj.status !== 'Nonaktif') {
+      invalidRows.push({ line: i + 1, row: rowObj, reason: `Status "${rowObj.status}" harus Aktif atau Nonaktif.` });
       continue;
     }
 

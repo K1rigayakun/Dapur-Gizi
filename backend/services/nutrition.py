@@ -476,28 +476,33 @@ class NutritionService:
 
         for idx, ing in enumerate(ingredients, start=1):
             if not isinstance(ing, dict):
-                continue
+                raise ValueError(f"Bahan #{idx} harus berupa objek bahan pangan.")
 
-            raw_name = str(ing.get("name", "")).strip()
+            raw_name = str(ing.get("name") or ing.get("foodName") or "").strip()
             if not raw_name:
                 raise ValueError(f"Bahan #{idx} tidak memiliki nama.")
 
             # Determine input amount and unit
             amount_val = ing.get("amountGr")
             if amount_val is None:
-                amount_val = ing.get("amount")
+                amount_val = ing.get("grams")
             if amount_val is None:
-                raise ValueError(f"Bahan '{raw_name}' tidak memiliki nilai gramasi/jumlah.")
+                amount_val = ing.get("weightGrams")
+            if amount_val is None:
+                amount_val = ing.get("amount")
+            if amount_val is None or isinstance(amount_val, bool):
+                raise ValueError(f"Bahan '{raw_name}' tidak memiliki nilai gramasi/jumlah valid.")
 
             try:
                 amount_float = float(amount_val)
             except (ValueError, TypeError):
                 raise ValueError(f"Bahan '{raw_name}' memiliki nilai gramasi tidak valid: {amount_val}")
 
-            if amount_float < 0:
+            if not math.isfinite(amount_float) or amount_float < 0:
                 raise ValueError(f"Bahan '{raw_name}' tidak boleh memiliki gramasi negatif.")
 
-            unit_str = str(ing.get("unit", "gr")).strip().lower()
+            unit_raw = ing.get("unit")
+            unit_str = (str(unit_raw).strip().lower() if unit_raw is not None else "") or "gr"
             if unit_str not in UNIT_TO_GRAM_FACTORS:
                 raise ValueError(
                     f"Satuan '{unit_str}' pada '{raw_name}' tidak dikenali. Satuan didukung: {', '.join(UNIT_TO_GRAM_FACTORS.keys())}."
@@ -508,8 +513,9 @@ class NutritionService:
 
             # Look up food composition
             comp = None
-            if ing.get("code"):
-                comp = self.repo.get_by_code(str(ing["code"]))
+            comp_code = ing.get("code") or ing.get("foodCompositionId")
+            if comp_code:
+                comp = self.repo.get_by_code(str(comp_code))
             if not comp:
                 comp = self.repo.search_by_name(raw_name)
 
@@ -559,12 +565,17 @@ class NutritionService:
             per_portion_gross += gross_grams
             per_portion_edible += edible_grams
 
+            code_str = str(comp.get("code", ""))
             src_key = f"{comp.get('source_name')} - {comp.get('source_edition')}"
-            sources_seen[src_key] = {
-                "sourceName": str(comp.get("source_name", "TKPI")),
-                "edition": str(comp.get("source_edition", "2019")),
-                "code": str(comp.get("code", "")),
-            }
+            if src_key not in sources_seen:
+                sources_seen[src_key] = {
+                    "sourceName": str(comp.get("source_name", "TKPI")),
+                    "edition": str(comp.get("source_edition", "2019")),
+                    "code": code_str,
+                    "codes": [code_str] if code_str else [],
+                }
+            elif code_str and code_str not in sources_seen[src_key]["codes"]:
+                sources_seen[src_key]["codes"].append(code_str)
 
             breakdown.append({
                 "name": raw_name,
@@ -605,7 +616,7 @@ class NutritionService:
             "perPortion": per_portion_summary,
             "batchTotal": batch_summary,
             "breakdown": breakdown,
-            "isVerified": all_verified and len(ingredients) > 0,
+            "isVerified": all_verified and len(breakdown) > 0,
             "unverifiedIngredients": unverified,
             "sources": list(sources_seen.values()),
         }

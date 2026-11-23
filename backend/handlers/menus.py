@@ -53,3 +53,10 @@ def menus_review(payload=None):
 def menus_reorder(payload=None):
     require_access("manage_menus")
     return domain_service(SERVICE).reorder(as_payload(payload))
+
+
+@eel.expose
+@safe_handler
+def nutrition_calculate(payload=None):
+    require_session()
+    return domain_service("nutrition").calculate(as_payload(payload))

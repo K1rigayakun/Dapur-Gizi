@@ -12,6 +12,7 @@ import { renderIcon } from '../components/icon.js';
 import { callApi, isEelAvailable } from '../services/api.js';
 import { resetDemoDatabase } from '../services/mock-api.js';
 import { store } from '../state.js';
+import { canPerformAction } from '../utils/permissions.js';
 import { showToast } from '../components/toast.js';
 import { extractFormData } from '../components/form.js';
 import { escapeHtml } from '../utils/format.js';
@@ -22,28 +23,20 @@ export async function renderSettingsPage(containerEl) {
   const eelDetected = isEelAvailable();
   store.setEelConnected(eelDetected);
 
+  const userRole = store.state.session?.user?.role || '';
+  const canManageSettings = canPerformAction(userRole, 'canManageSettings', store.state.roleMatrix);
+  const canConfigureBudget = canPerformAction(userRole, 'canConfigureBudget', store.state.roleMatrix);
+  const canSaveAny = canManageSettings || canConfigureBudget;
+
   const res = await callApi('settings_get');
-  const settingsData = res.success
-    ? res.data.settings
-    : {
-        unitName: 'SPPG Kota Medan Baru — Unit 04',
-        unitCode: 'SPPG-SUMUT-MDN-004',
-        headName: 'Dr. Hendra Wijaya, M.Gz',
-        city: 'Kota Medan, Sumatera Utara',
-        enableSoundAlerts: true,
-        enableDesktopToast: true,
-        defaultShiftStart: '03:00 WIB'
-      };
-  const budgetParams = res.success
-    ? res.data.budgetParameters
-    : {
-        configLabel: 'DEMO — Parameter Simulasi Internal SPPG',
-        standardFoodCostCeilingPerPortion: 10000,
-        standardOperationalCostCeilingPerPortion: 2100,
-        dailyFacilityIncentiveRate: 6000000
-      };
+  const settingsData = res.success && res.data?.settings ? res.data.settings : null;
+  const budgetParams = res.success && res.data?.budgetParameters ? res.data.budgetParameters : null;
+  if (settingsData?.unitName) {
+    store.setUnitName(settingsData.unitName);
+  }
 
   const { theme, backendMode } = store.state;
+  const isDemo = backendMode === 'DEMO';
 
   containerEl.innerHTML = `
     <div class="page-header">
@@ -55,10 +48,16 @@ export async function renderSettingsPage(containerEl) {
         </p>
       </div>
       <div class="page-header__actions">
-        <button type="button" class="btn btn-secondary btn-liquid" id="set-reset-demo-btn">
-          ${renderIcon('refresh-cw', { size: 16 })}
-          <span>Reset Data Simulasi Demo</span>
-        </button>
+        ${
+          isDemo
+            ? `
+          <button type="button" class="btn btn-secondary btn-liquid" id="set-reset-demo-btn">
+            ${renderIcon('refresh-cw', { size: 16 })}
+            <span>Reset Data Simulasi Demo</span>
+          </button>
+        `
+            : ''
+        }
       </div>
     </div>
 
@@ -148,43 +147,73 @@ export async function renderSettingsPage(containerEl) {
         <h2 class="glass-panel__title">${renderIcon('building', { size: 18 })} Konfigurasi Identitas Unit SPPG & Parameter Anggaran</h2>
       </div>
 
-      <form id="settings-master-form" class="form-grid">
-        <div class="form-group">
-          <label class="form-label">Nama Unit Operasional SPPG</label>
-          <input type="text" name="unitName" class="form-input" value="${escapeHtml(settingsData.unitName)}" />
+      ${
+        !res.success
+          ? `
+        <div class="dg-state-box" style="border-color:rgba(239,68,68,0.45);background:rgba(239,68,68,0.06);">
+          <div style="color:var(--color-danger);">${renderIcon('alert-circle', { size: 28 })}</div>
+          <strong>Gagal Memuat Konfigurasi Backend</strong>
+          <p class="text-danger" style="font-size:13px;">${escapeHtml(res.error)}</p>
         </div>
-        <div class="form-group">
-          <label class="form-label">Kode Registrasi Unit SPPG</label>
-          <input type="text" name="unitCode" class="form-input font-mono" value="${escapeHtml(settingsData.unitCode)}" />
-        </div>
-        <div class="form-group">
-          <label class="form-label">Nama Kepala SPPG Penanggung Jawab</label>
-          <input type="text" name="headName" class="form-input" value="${escapeHtml(settingsData.headName)}" />
-        </div>
-        <div class="form-group">
-          <label class="form-label">Jam Mulai Shift Masak Dini Hari</label>
-          <input type="text" name="defaultShiftStart" class="form-input" value="${escapeHtml(settingsData.defaultShiftStart)}" />
-        </div>
-        <div class="form-group">
-          <label class="form-label">Pagu Bahan Pangan / Porsi (Rp) [DEMO]</label>
-          <input type="number" name="standardFoodCostCeilingPerPortion" class="form-input" value="${budgetParams.standardFoodCostCeilingPerPortion}" />
-        </div>
-        <div class="form-group">
-          <label class="form-label">Pagu Biaya Operasional / Porsi (Rp) [DEMO]</label>
-          <input type="number" name="standardOperationalCostCeilingPerPortion" class="form-input" value="${budgetParams.standardOperationalCostCeilingPerPortion}" />
-        </div>
-        <div class="form-group form-group--full">
-          <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;">
-            <input type="checkbox" name="enableDesktopToast" ${settingsData.enableDesktopToast ? 'checked' : ''} />
-            <span>Aktifkan Notifikasi Pop-up (Toast) Real-Time untuk Peringatan Sanitasi & Distribusi</span>
-          </label>
-        </div>
-        <div class="form-group form-group--full" style="display:flex;justify-content:flex-end;">
-          <button type="submit" class="btn btn-primary btn-liquid btn-magnetic">
-            ${renderIcon('check', { size: 16 })} Simpan Seluruh Pengaturan
-          </button>
-        </div>
-      </form>
+      `
+          : `
+        <form id="settings-master-form" class="form-grid" novalidate>
+          <div class="form-group">
+            <label class="form-label">Nama Unit Operasional SPPG</label>
+            <input type="text" name="unitName" class="form-input" value="${escapeHtml(settingsData.unitName)}" ${canManageSettings ? 'required' : 'disabled'} />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Kode Registrasi Unit SPPG</label>
+            <input type="text" name="unitCode" class="form-input font-mono" value="${escapeHtml(settingsData.unitCode)}" ${canManageSettings ? 'required' : 'disabled'} />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Nama Kepala SPPG Penanggung Jawab</label>
+            <input type="text" name="headName" class="form-input" value="${escapeHtml(settingsData.headName || '')}" ${canManageSettings ? '' : 'disabled'} />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Kota / Wilayah Layanan</label>
+            <input type="text" name="city" class="form-input" value="${escapeHtml(settingsData.city || '')}" ${canManageSettings ? '' : 'disabled'} />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Jam Mulai Shift Masak Dini Hari</label>
+            <input type="text" name="defaultShiftStart" class="form-input" value="${escapeHtml(settingsData.defaultShiftStart || '03:00 WIB')}" ${canManageSettings ? '' : 'disabled'} />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Interval Refresh Otomatis (5–3600 dtk)</label>
+            <input type="number" name="autoRefreshIntervalSec" class="form-input" min="5" max="3600" value="${Number(settingsData.autoRefreshIntervalSec ?? 60)}" ${canManageSettings ? '' : 'disabled'} />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Pagu Bahan Pangan / Porsi (Rp)${budgetParams.isDemoConfig ? ' [DEMO]' : ''}</label>
+            <input type="number" name="standardFoodCostCeilingPerPortion" class="form-input" min="0" value="${Number(budgetParams.standardFoodCostCeilingPerPortion ?? 0)}" ${canConfigureBudget ? 'required' : 'disabled'} />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Pagu Biaya Operasional / Porsi (Rp)${budgetParams.isDemoConfig ? ' [DEMO]' : ''}</label>
+            <input type="number" name="standardOperationalCostCeilingPerPortion" class="form-input" min="0" value="${Number(budgetParams.standardOperationalCostCeilingPerPortion ?? 0)}" ${canConfigureBudget ? 'required' : 'disabled'} />
+          </div>
+          <div class="form-group form-group--full" style="display:flex;gap:20px;flex-wrap:wrap;">
+            <label style="display:inline-flex;align-items:center;gap:8px;cursor:${canManageSettings ? 'pointer' : 'not-allowed'};font-weight:600;">
+              <input type="checkbox" name="enableDesktopToast" ${settingsData.enableDesktopToast ? 'checked' : ''} ${canManageSettings ? '' : 'disabled'} />
+              <span>Aktifkan Notifikasi Pop-up (Toast) Real-Time</span>
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:8px;cursor:${canManageSettings ? 'pointer' : 'not-allowed'};font-weight:600;">
+              <input type="checkbox" name="enableSoundAlerts" ${settingsData.enableSoundAlerts ? 'checked' : ''} ${canManageSettings ? '' : 'disabled'} />
+              <span>Aktifkan Peringatan Suara Dapur</span>
+            </label>
+          </div>
+          ${
+            canSaveAny
+              ? `
+            <div class="form-group form-group--full" style="display:flex;justify-content:flex-end;">
+              <button type="submit" class="btn btn-primary btn-liquid btn-magnetic">
+                ${renderIcon('check', { size: 16 })} Simpan Pengaturan yang Diizinkan
+              </button>
+            </div>
+          `
+              : `<div class="form-group form-group--full" style="font-size:12px;color:var(--text-secondary);">Peran <strong>${escapeHtml(userRole)}</strong> hanya memiliki akses baca terhadap konfigurasi unit dan anggaran.</div>`
+          }
+        </form>
+      `
+      }
     </div>
   `;
 
@@ -232,29 +261,60 @@ export async function renderSettingsPage(containerEl) {
   });
 
   const formEl = containerEl.querySelector('#settings-master-form');
-  if (formEl) {
+  if (formEl && canSaveAny) {
     formEl.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (!formEl.reportValidity()) return;
       const raw = extractFormData(formEl);
-      const upd = await callApi('settings_update', {
-        settings: {
+      const payload = {};
+
+      if (canManageSettings) {
+        const interval = Number(raw.autoRefreshIntervalSec);
+        if (raw.autoRefreshIntervalSec === '' || Number.isNaN(interval) || interval < 5 || interval > 3600) {
+          showToast({ title: 'Validasi Pengaturan', message: 'Interval refresh harus antara 5 dan 3600 detik.', type: 'warning' });
+          return;
+        }
+        payload.settings = {
           unitName: raw.unitName,
           unitCode: raw.unitCode,
           headName: raw.headName,
+          city: raw.city,
           defaultShiftStart: raw.defaultShiftStart,
+          autoRefreshIntervalSec: Math.round(interval),
+          enableSoundAlerts: Boolean(raw.enableSoundAlerts),
           enableDesktopToast: Boolean(raw.enableDesktopToast)
-        },
-        budgetParameters: {
-          standardFoodCostCeilingPerPortion: Number(raw.standardFoodCostCeilingPerPortion) || 10000,
-          standardOperationalCostCeilingPerPortion: Number(raw.standardOperationalCostCeilingPerPortion) || 2100
+        };
+      }
+
+      if (canConfigureBudget) {
+        const foodCeiling = Number(raw.standardFoodCostCeilingPerPortion);
+        const opCeiling = Number(raw.standardOperationalCostCeilingPerPortion);
+        if (
+          raw.standardFoodCostCeilingPerPortion === '' || Number.isNaN(foodCeiling) || foodCeiling < 0 ||
+          raw.standardOperationalCostCeilingPerPortion === '' || Number.isNaN(opCeiling) || opCeiling < 0
+        ) {
+          showToast({ title: 'Validasi Parameter Anggaran', message: 'Nilai pagu bahan pangan & operasional wajib angka >= 0.', type: 'warning' });
+          return;
         }
-      });
+        payload.budgetParameters = {
+          standardFoodCostCeilingPerPortion: foodCeiling,
+          standardOperationalCostCeilingPerPortion: opCeiling
+        };
+      }
+
+      const upd = await callApi('settings_update', payload);
       if (upd.success) {
+        if (upd.data?.settings?.unitName) {
+          store.setUnitName(upd.data.settings.unitName);
+        }
         showToast({
           title: 'Pengaturan Disimpan',
           message: 'Konfigurasi unit SPPG dan parameter anggaran berhasil diperbarui.',
           type: 'success'
         });
+        renderSettingsPage(containerEl);
+      } else {
+        showToast({ title: 'Gagal Menyimpan Pengaturan', message: upd.error, type: 'danger' });
       }
     });
   }

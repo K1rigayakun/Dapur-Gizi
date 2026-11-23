@@ -34,8 +34,8 @@ BENEFICIARY_CATEGORIES: tuple[str, ...] = (
 
 VALID_STATUSES: tuple[str, ...] = ("Aktif", "Nonaktif")
 
-# Regex for NIK (16 digits) and NISN (10 digits), allowing 10–16 digits per frontend contract
-IDENTIFIER_REGEX = re.compile(r"^\d{10,16}$")
+# Regex for NIK (16 digits) and NISN (10 digits), allowing ASCII 10-16 digits matching PostgreSQL check
+IDENTIFIER_REGEX = re.compile(r"^[0-9]{10,16}$")
 
 
 class BeneficiaryRepositoryProtocol(Protocol):
@@ -327,19 +327,21 @@ class BeneficiaryService:
             changes["institution"] = inst
 
         if "gradeOrGroup" in payload:
-            changes["gradeOrGroup"] = str(payload["gradeOrGroup"]).strip()
+            changes["gradeOrGroup"] = str(payload["gradeOrGroup"] or "-").strip() or "-"
 
         if "status" in payload:
-            status = str(payload["status"]).strip()
+            status = str(payload["status"] or "").strip()
             if status not in VALID_STATUSES:
                 raise ValueError(f"Status '{status}' tidak valid.")
             changes["status"] = status
 
         if "notes" in payload:
-            changes["notes"] = str(payload["notes"]).strip()
+            changes["notes"] = str(payload["notes"] or "").strip()
 
         if "registeredAt" in payload:
-            changes["registeredAt"] = str(payload["registeredAt"]).strip()
+            reg_val = str(payload["registeredAt"] or "").strip()
+            if reg_val:
+                changes["registeredAt"] = reg_val
 
         if not changes:
             return existing

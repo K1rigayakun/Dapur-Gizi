@@ -28,15 +28,41 @@ function safeSetStorage(key, val) {
   }
 }
 
+function getTodayJakartaIso() {
+  try {
+    return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
+  } catch (_) {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
 function loadCustomRbac() {
+  const base = structuredClone(DEFAULT_ROLE_MATRIX);
   try {
     const raw = localStorage.getItem(RBAC_STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        Object.keys(base).forEach((roleName) => {
+          if (parsed[roleName]) {
+            base[roleName] = {
+              ...base[roleName],
+              ...parsed[roleName],
+              actions: {
+                ...base[roleName].actions,
+                ...(parsed[roleName].actions || {})
+              }
+            };
+          }
+        });
+      }
+    }
   } catch (_) {}
-  return structuredClone(DEFAULT_ROLE_MATRIX);
+  return base;
 }
 
 const listeners = new Set();
+const initialBackendMode = safeGetStorage(MODE_STORAGE_KEY, 'DEMO') === 'PRODUCTION' ? 'PRODUCTION' : 'DEMO';
 
 export const store = {
   state: {
@@ -45,7 +71,7 @@ export const store = {
     theme: safeGetStorage(THEME_STORAGE_KEY, 'light'),
     sidebarCollapsed: safeGetStorage(SIDEBAR_STORAGE_KEY, 'false') === 'true',
     // backendMode: 'DEMO' | 'PRODUCTION'
-    backendMode: safeGetStorage(MODE_STORAGE_KEY, 'DEMO'),
+    backendMode: initialBackendMode,
     eelConnected: false,
     currentRoute: 'dashboard',
     globalSearchQuery: '',
@@ -54,7 +80,8 @@ export const store = {
     unreadNotificationCount: 0,
     notificationsDropdownOpen: false,
     dashboardSimState: 'normal', // 'normal' | 'loading' | 'empty' | 'warning' | 'error'
-    selectedOperationDate: '2026-11-12',
+    selectedOperationDate: initialBackendMode === 'PRODUCTION' ? getTodayJakartaIso() : '2026-11-12',
+    unitName: '',
     roleMatrix: loadCustomRbac()
   },
 
@@ -100,8 +127,16 @@ export const store = {
   setBackendMode(mode) {
     const valid = mode === 'PRODUCTION' ? 'PRODUCTION' : 'DEMO';
     this.state.backendMode = valid;
+    this.state.selectedOperationDate = valid === 'DEMO' ? '2026-11-12' : getTodayJakartaIso();
     safeSetStorage(MODE_STORAGE_KEY, valid);
     this.notify('backendMode');
+  },
+
+  setUnitName(unitName) {
+    const clean = String(unitName || '').trim();
+    if (this.state.unitName === clean) return;
+    this.state.unitName = clean;
+    this.notify('unitName');
   },
 
   setEelConnected(connected) {
@@ -118,7 +153,7 @@ export const store = {
   triggerSessionExpired() {
     this.state.session = null;
     this.state.sessionExpiredAlert = true;
-    this.state.currentRoute = 'login';
+    this.state.currentRoute = 'dashboard';
     this.notify('sessionExpired');
   },
 
