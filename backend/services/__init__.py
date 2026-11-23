@@ -1,5 +1,13 @@
-"""DapurGizi Services Package.
-Exposes domain services and repository protocols.
+"""Paket service domain DapurGizi.
+
+Kepemilikan:
+- ``budget``, ``dashboard``, ``identity`` : Gabriel (platform & integrasi).
+- ``beneficiaries``, ``menus``, ``nutrition``, ``production`` : Wiliam.
+- ``distribution``, ``food_safety``, ``reports`` : Visel.
+
+Service milik Wiliam dan Visel dimuat secara lazy oleh
+``backend.core.container.ServiceRegistry`` dan diekspor di sini untuk
+kemudahan impor lintas modul serta unit testing.
 """
 
 from backend.services.beneficiaries import (
@@ -9,6 +17,23 @@ from backend.services.beneficiaries import (
     BeneficiaryService,
     InMemoryBeneficiaryRepository,
     detect_identifier_type,
+)
+from backend.services.budget import BudgetService
+from backend.services.dashboard import DashboardService
+from backend.services.distribution import (
+    DistributionRepositoryProtocol,
+    DistributionService,
+    InMemoryDistributionRepository,
+)
+from backend.services.food_safety import (
+    FoodSafetyRepositoryProtocol,
+    FoodSafetyService,
+    InMemoryFoodSafetyRepository,
+)
+from backend.services.identity import (
+    NotificationsService,
+    SettingsService,
+    UsersService,
 )
 from backend.services.menus import (
     VALID_MENU_STATUSES,
@@ -28,6 +53,11 @@ from backend.services.production import (
     ProductionRepositoryProtocol,
     ProductionService,
     get_default_production_timeline,
+)
+from backend.services.reports import (
+    InMemoryReportRepository,
+    ReportRepositoryProtocol,
+    ReportService,
 )
 
 __all__ = [
@@ -50,4 +80,18 @@ __all__ = [
     "ProductionService",
     "InMemoryProductionRepository",
     "get_default_production_timeline",
+    "DistributionRepositoryProtocol",
+    "DistributionService",
+    "InMemoryDistributionRepository",
+    "FoodSafetyRepositoryProtocol",
+    "FoodSafetyService",
+    "InMemoryFoodSafetyRepository",
+    "ReportRepositoryProtocol",
+    "ReportService",
+    "InMemoryReportRepository",
+    "BudgetService",
+    "DashboardService",
+    "UsersService",
+    "NotificationsService",
+    "SettingsService",
 ]
