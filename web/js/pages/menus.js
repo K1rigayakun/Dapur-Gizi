@@ -19,15 +19,26 @@ import { extractFormData } from '../components/form.js';
 import { formatNumber, formatRupiah, escapeHtml } from '../utils/format.js';
 import { animatePageEnter, bindInteractiveButtons, createDraggable } from '../utils/motion.js';
 
-let selectedWeek = 'Minggu 46 (09–13 Nov 2026)';
+let selectedWeek = 'ALL';
 
 export async function renderMenusPage(containerEl) {
   if (!containerEl) return;
-  const userRole = store.state.session?.user?.role || 'Kepala SPPG';
+  const userRole = store.state.session?.user?.role || '';
   const canApprove = canPerformAction(userRole, 'canApproveMenu', store.state.roleMatrix);
+  const canManage = canPerformAction(userRole, 'canManageMenus', store.state.roleMatrix);
 
-  const res = await callApi('menus_list', { weekLabel: 'ALL' });
-  const menus = res.success ? res.data.items : [];
+  const [allRes, filteredRes] = await Promise.all([
+    callApi('menus_list', { weekLabel: 'ALL' }),
+    callApi('menus_list', { weekLabel: selectedWeek })
+  ]);
+  if (!filteredRes.success || !allRes.success) {
+    const err = !filteredRes.success ? filteredRes.error : allRes.error;
+    containerEl.innerHTML = `<div class="dg-state-box"><p class="text-danger">${escapeHtml(err)}</p></div>`;
+    return;
+  }
+  const allMenus = allRes.data.items || [];
+  const weekLabels = Array.from(new Set(allMenus.map((m) => m.weekLabel).filter(Boolean)));
+  const menus = filteredRes.data.items || [];
 
   const avgCalories =
     menus.length > 0 ? Math.round(menus.reduce((s, m) => s + Number(m.caloriesKcal || 0), 0) / menus.length) : 0;
@@ -47,19 +58,30 @@ export async function renderMenusPage(containerEl) {
         </p>
       </div>
       <div class="page-header__actions">
-        <div class="dg-tabs">
-          <button type="button" class="dg-tab-btn is-active" id="week-prev-btn">
-            ${renderIcon('chevron-left', { size: 14 })} ${escapeHtml(selectedWeek)} ${renderIcon('chevron-right', { size: 14 })}
+        <select id="menu-week-filter" class="form-select" style="width:auto;min-width:190px;" aria-label="Filter Siklus Minggu">
+          <option value="ALL" ${selectedWeek === 'ALL' ? 'selected' : ''}>Semua Siklus Mingguan (${allMenus.length})</option>
+          ${weekLabels
+            .map((wl) => `<option value="${escapeHtml(wl)}" ${selectedWeek === wl ? 'selected' : ''}>${escapeHtml(wl)}</option>`)
+            .join('')}
+        </select>
+        <button type="button" class="btn btn-secondary btn-liquid" id="menu-nutrition-calc-btn" title="Hitung makronutrien dari komposisi bahan TKPI 2019">
+          ${renderIcon('calculator', { size: 15 })}
+          <span>Kalkulator Gizi (TKPI)</span>
+        </button>
+        ${
+          canManage
+            ? `
+          <button type="button" class="btn btn-secondary btn-liquid" id="menu-shuffle-order-btn" title="Tukar urutan hari layanan">
+            ${renderIcon('arrow-up-down', { size: 15 })}
+            <span>Urutkan Siklus</span>
           </button>
-        </div>
-        <button type="button" class="btn btn-secondary btn-liquid" id="menu-shuffle-order-btn" title="Tukar urutan hari layanan">
-          ${renderIcon('arrow-up-down', { size: 15 })}
-          <span>Urutkan Siklus</span>
-        </button>
-        <button type="button" class="btn btn-primary btn-liquid btn-magnetic" id="menu-create-btn">
-          ${renderIcon('plus', { size: 16 })}
-          <span>Buat Menu Harian</span>
-        </button>
+          <button type="button" class="btn btn-primary btn-liquid btn-magnetic" id="menu-create-btn">
+            ${renderIcon('plus', { size: 16 })}
+            <span>Buat Menu Harian</span>
+          </button>
+        `
+            : ''
+        }
       </div>
     </div>
 
@@ -112,9 +134,13 @@ export async function renderMenusPage(containerEl) {
             <div class="menu-day-card" data-menu-id="${escapeHtml(m.id)}">
               <div class="menu-day-card__day">
                 <span>${escapeHtml(m.dayName)} • ${escapeHtml(m.date)}</span>
-                <span class="drag-handle" title="Geser kartu (Anime.js v4 Draggable)" style="color:var(--text-muted);">
+                ${
+                  canManage
+                    ? `<span class="drag-handle" title="Geser kartu (Anime.js v4 Draggable)" style="color:var(--text-muted);">
                   ${renderIcon('grip-vertical', { size: 15 })}
-                </span>
+                </span>`
+                    : ''
+                }
               </div>
 
               <div>
@@ -150,9 +176,15 @@ export async function renderMenusPage(containerEl) {
                 <button type="button" class="btn btn-secondary btn-sm menu-detail-btn" data-id="${escapeHtml(m.id)}" style="flex:1;">
                   ${renderIcon('eye', { size: 14 })} Detail & Bahan
                 </button>
-                <button type="button" class="btn btn-secondary btn-sm menu-edit-btn" data-id="${escapeHtml(m.id)}" title="Ubah Menu">
-                  ${renderIcon('edit', { size: 14 })}
-                </button>
+                ${
+                  canManage
+                    ? `
+                  <button type="button" class="btn btn-secondary btn-sm menu-edit-btn" data-id="${escapeHtml(m.id)}" title="Ubah Menu">
+                    ${renderIcon('edit', { size: 14 })}
+                  </button>
+                `
+                    : ''
+                }
                 ${
                   canApprove && m.status !== 'Disetujui'
                     ? `
@@ -163,7 +195,7 @@ export async function renderMenusPage(containerEl) {
                     : ''
                 }
                 ${
-                  m.status === 'Draft' || m.status === 'Perlu Revisi'
+                  canManage && (m.status === 'Draft' || m.status === 'Perlu Revisi')
                     ? `
                   <button type="button" class="btn btn-accent btn-sm menu-submit-btn" data-id="${escapeHtml(m.id)}" style="width:100%;">
                     ${renderIcon('send', { size: 14 })} Ajukan Persetujuan
@@ -182,45 +214,69 @@ export async function renderMenusPage(containerEl) {
   animatePageEnter(containerEl);
   bindInteractiveButtons(containerEl);
 
-  // Attach Anime.js v4 createDraggable to each menu card
-  containerEl.querySelectorAll('.menu-day-card').forEach((card) => {
-    createDraggable(card, {
-      trigger: card.querySelector('.drag-handle') || card,
-      onRelease(inst) {
-        if (Math.abs(inst.deltaX) > 65) {
-          const id = card.getAttribute('data-menu-id');
-          const idx = menus.findIndex((m) => m.id === id);
-          const swapIdx = inst.deltaX > 0 ? Math.min(menus.length - 1, idx + 1) : Math.max(0, idx - 1);
-          if (swapIdx !== idx && menus[swapIdx]) {
-            const orderedIds = menus.map((m) => m.id);
-            const temp = orderedIds[idx];
-            orderedIds[idx] = orderedIds[swapIdx];
-            orderedIds[swapIdx] = temp;
-            callApi('menus_reorder', { orderedIds }).then(() => {
-              showToast({
-                title: 'Urutan Siklus Menu Diperbarui',
-                message: `Urutan kartu menu telah disesuaikan.`,
-                type: 'info',
-                duration: 2200
+  // Attach Anime.js v4 createDraggable to each menu card (only when permitted to reorder)
+  if (canManage) {
+    containerEl.querySelectorAll('.menu-day-card').forEach((card) => {
+      createDraggable(card, {
+        trigger: card.querySelector('.drag-handle') || card,
+        onRelease(inst) {
+          if (Math.abs(inst.deltaX) > 65) {
+            const id = card.getAttribute('data-menu-id');
+            const idx = menus.findIndex((m) => m.id === id);
+            const swapIdx = inst.deltaX > 0 ? Math.min(menus.length - 1, idx + 1) : Math.max(0, idx - 1);
+            if (swapIdx !== idx && menus[swapIdx]) {
+              const orderedIds = menus.map((m) => m.id);
+              const temp = orderedIds[idx];
+              orderedIds[idx] = orderedIds[swapIdx];
+              orderedIds[swapIdx] = temp;
+              callApi('menus_reorder', { orderedIds }).then((resOrder) => {
+                if (resOrder.success) {
+                  showToast({
+                    title: 'Urutan Siklus Menu Diperbarui',
+                    message: `Urutan kartu menu telah disesuaikan.`,
+                    type: 'info',
+                    duration: 2200
+                  });
+                  renderMenusPage(containerEl);
+                } else {
+                  showToast({ title: 'Gagal Mengurutkan Menu', message: resOrder.error, type: 'danger' });
+                  renderMenusPage(containerEl);
+                }
               });
-              renderMenusPage(containerEl);
-            });
+            }
           }
         }
-      }
+      });
     });
+  }
+
+  // Week filter & Nutrition Calculator
+  containerEl.querySelector('#menu-week-filter')?.addEventListener('change', (e) => {
+    selectedWeek = e.target.value || 'ALL';
+    renderMenusPage(containerEl);
   });
+
+  const calcBtn = containerEl.querySelector('#menu-nutrition-calc-btn');
+  if (calcBtn) {
+    calcBtn.addEventListener('click', () => {
+      openNutritionCalculatorModal(calcBtn);
+    });
+  }
 
   // Shuffle / Reverse cycle order button
   containerEl.querySelector('#menu-shuffle-order-btn')?.addEventListener('click', async () => {
     const reversedIds = [...menus].reverse().map((m) => m.id);
-    await callApi('menus_reorder', { orderedIds: reversedIds });
-    showToast({
-      title: 'Siklus Menu Diurutkan Ulang',
-      message: 'Urutan tampilan menu mingguan berhasil diperbarui.',
-      type: 'info'
-    });
-    renderMenusPage(containerEl);
+    const resOrder = await callApi('menus_reorder', { orderedIds: reversedIds });
+    if (resOrder.success) {
+      showToast({
+        title: 'Siklus Menu Diurutkan Ulang',
+        message: 'Urutan tampilan menu mingguan berhasil diperbarui.',
+        type: 'info'
+      });
+      renderMenusPage(containerEl);
+    } else {
+      showToast({ title: 'Gagal Mengurutkan Menu', message: resOrder.error, type: 'danger' });
+    }
   });
 
   // Create menu button
@@ -259,6 +315,8 @@ export async function renderMenusPage(containerEl) {
           type: 'success'
         });
         renderMenusPage(containerEl);
+      } else {
+        showToast({ title: 'Gagal Mengajukan Menu', message: res.error, type: 'danger' });
       }
     });
   });
@@ -346,11 +404,139 @@ function openMenuDetailDrawer(menu, triggerEl, onUpdated) {
   });
 }
 
+function buildIngredientRowHtml(ing = {}) {
+  const unitVal = ing.unit || 'gr';
+  return `
+    <div class="menu-ing-row" style="display:grid;grid-template-columns:2fr 95px 80px 1.2fr 36px;gap:8px;align-items:center;">
+      <input type="text" class="form-input ing-name" value="${escapeHtml(ing.name || '')}" placeholder="Nama bahan (mis. Beras medium)" />
+      <input type="number" step="0.1" min="0" class="form-input ing-amount" value="${ing.amountGr ?? 100}" />
+      <select class="form-select ing-unit">
+        <option value="gr" ${unitVal === 'gr' || unitVal === 'gram' ? 'selected' : ''}>gr</option>
+        <option value="kg" ${unitVal === 'kg' ? 'selected' : ''}>kg</option>
+        <option value="ons" ${unitVal === 'ons' ? 'selected' : ''}>ons</option>
+      </select>
+      <input type="text" class="form-input ing-role" value="${escapeHtml(ing.role || 'Komponen Pangan')}" placeholder="Peran gizi" />
+      <button type="button" class="btn btn-ghost btn-sm ing-remove-btn" title="Hapus Bahan" style="padding:0;height:36px;">
+        ${renderIcon('x', { size: 15 })}
+      </button>
+    </div>
+  `;
+}
+
+function collectIngredientsFromContainer(listEl) {
+  if (!listEl) return [];
+  const rows = [];
+  listEl.querySelectorAll('.menu-ing-row').forEach((row) => {
+    const name = row.querySelector('.ing-name')?.value?.trim() || '';
+    const rawAmount = row.querySelector('.ing-amount')?.value;
+    const unit = row.querySelector('.ing-unit')?.value || 'gr';
+    const role = row.querySelector('.ing-role')?.value?.trim() || 'Komponen Pangan';
+    if (!name && (rawAmount === '' || rawAmount === undefined)) return;
+    rows.push({
+      name,
+      amountGr: rawAmount === '' ? 0 : Number(rawAmount),
+      unit,
+      role
+    });
+  });
+  return rows;
+}
+
+function openNutritionCalculatorModal(triggerEl) {
+  const defaultIngs = [
+    { name: 'Beras medium', amountGr: 150, unit: 'gr', role: 'Karbohidrat Utama' },
+    { name: 'Daging ayam', amountGr: 80, unit: 'gr', role: 'Protein Hewani' },
+    { name: 'Bayam segar', amountGr: 80, unit: 'gr', role: 'Sayuran' }
+  ];
+  openModal({
+    title: 'Kalkulator Gizi Menu (TKPI Kemenkes 2019)',
+    size: 'lg',
+    triggerEl,
+    bodyHtml: `
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <p style="font-size:12.5px;color:var(--text-secondary);">
+          Hitung kandungan energi dan makronutrien berdasarkan referensi TKPI 2019 dan faktor BDD (Bagian Dapat Dimakan). Bahan tanpa referensi resmi ditampilkan sebagai <em>Tidak Terverifikasi</em> (tidak dikarang).
+        </p>
+        <div style="display:flex;align-items:center;gap:12px;">
+          <div class="form-group" style="width:160px;">
+            <label class="form-label">Jumlah Porsi Batch</label>
+            <input type="number" id="tkpi-portions-input" class="form-input" value="1" min="1" />
+          </div>
+          <label style="display:inline-flex;align-items:center;gap:8px;margin-top:18px;font-size:12.5px;cursor:pointer;">
+            <input type="checkbox" id="tkpi-bdd-check" checked />
+            <span>Terapkan faktor BDD (Bagian Dapat Dimakan)</span>
+          </label>
+        </div>
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <strong style="font-size:13px;">Komposisi Bahan Pangan</strong>
+            <button type="button" class="btn btn-secondary btn-sm" id="tkpi-add-ing-btn">
+              ${renderIcon('plus', { size: 14 })} Tambah Bahan
+            </button>
+          </div>
+          <div id="tkpi-ing-list" style="display:flex;flex-direction:column;gap:8px;">
+            ${defaultIngs.map((ing) => buildIngredientRowHtml(ing)).join('')}
+          </div>
+        </div>
+        <div id="tkpi-calc-result" style="padding:12px;border-radius:10px;background:var(--bg-surface-muted);font-size:12.5px;"></div>
+      </div>
+    `,
+    footerHtml: `
+      <button type="button" class="btn btn-secondary btn-liquid" data-modal-close>Tutup</button>
+      <button type="button" class="btn btn-primary btn-liquid btn-magnetic" id="tkpi-run-calc-btn">
+        ${renderIcon('calculator', { size: 15 })} Hitung Kandungan Gizi
+      </button>
+    `,
+    onMount(dialog) {
+      const listEl = dialog.querySelector('#tkpi-ing-list');
+      const resultEl = dialog.querySelector('#tkpi-calc-result');
+      const bindRemove = (scope) => {
+        scope.querySelectorAll('.ing-remove-btn').forEach((b) => {
+          b.addEventListener('click', () => b.closest('.menu-ing-row')?.remove());
+        });
+      };
+      bindRemove(listEl);
+
+      dialog.querySelector('#tkpi-add-ing-btn').addEventListener('click', () => {
+        listEl.insertAdjacentHTML('beforeend', buildIngredientRowHtml());
+        bindRemove(listEl.lastElementChild);
+      });
+
+      const runCalc = async () => {
+        const ingredients = collectIngredientsFromContainer(listEl);
+        const portions = Number(dialog.querySelector('#tkpi-portions-input').value || 1);
+        const applyEdiblePortion = Boolean(dialog.querySelector('#tkpi-bdd-check').checked);
+        const res = await callApi('nutrition_calculate', { ingredients, portions, applyEdiblePortion });
+        if (!res.success) {
+          resultEl.innerHTML = `<div class="text-danger">${escapeHtml(res.error)}</div>`;
+          return;
+        }
+        const d = res.data;
+        resultEl.innerHTML = `
+          <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;text-align:center;margin-bottom:10px;">
+            <div><span class="text-muted">Energi / Porsi</span><br/><strong>${d.perPortion.caloriesKcal} kkal</strong></div>
+            <div><span class="text-muted">Protein</span><br/><strong>${d.perPortion.proteinGram} g</strong></div>
+            <div><span class="text-muted">Karbohidrat</span><br/><strong>${d.perPortion.carbsGram} g</strong></div>
+            <div><span class="text-muted">Lemak</span><br/><strong>${d.perPortion.fatGram} g</strong></div>
+          </div>
+          <div style="font-size:12px;color:var(--text-secondary);">
+            Total Batch (${d.batchTotal.portions} porsi): <strong>${formatNumber(d.batchTotal.caloriesKcal)} kkal</strong> • Berat Kotor: <strong>${d.perPortion.grossWeightGram} g</strong> (BDD: ${d.perPortion.edibleWeightGram} g)
+            ${d.unverifiedIngredients?.length ? `<div class="text-warning mt-1">Belum terverifikasi TKPI: ${escapeHtml(d.unverifiedIngredients.join(', '))}</div>` : ''}
+          </div>
+        `;
+      };
+      dialog.querySelector('#tkpi-run-calc-btn').addEventListener('click', runCalc);
+      runCalc();
+    }
+  });
+}
+
 function openMenuFormModal(editingMenu, triggerEl, onSuccess) {
   const isEdit = Boolean(editingMenu);
   const m = editingMenu || {
+    weekLabel: selectedWeek !== 'ALL' ? selectedWeek : 'Minggu 46 (09–13 Nov 2026)',
     dayName: 'Jumat',
-    date: '2026-11-13',
+    date: store.state.selectedOperationDate || '2026-11-13',
     name: '',
     plannedPortions: 2960,
     caloriesKcal: 650,
@@ -358,14 +544,22 @@ function openMenuFormModal(editingMenu, triggerEl, onSuccess) {
     carbsGram: 83.0,
     fatGram: 19.5,
     costEstimatePerPortion: 11900,
-    status: 'Draft'
+    status: 'Draft',
+    ingredients: []
   };
+
+  const initialIngredients = Array.isArray(m.ingredients) && m.ingredients.length ? m.ingredients : [];
 
   openModal({
     title: isEdit ? `Ubah Menu Harian • ${m.dayName}` : 'Buat Menu Harian Baru',
+    size: 'lg',
     triggerEl,
     bodyHtml: `
       <form id="menu-crud-form" class="form-grid" novalidate>
+        <div class="form-group">
+          <label class="form-label">Siklus Minggu</label>
+          <input type="text" name="weekLabel" class="form-input" value="${escapeHtml(m.weekLabel || 'Minggu Berjalan')}" />
+        </div>
         <div class="form-group">
           <label class="form-label">Hari Layanan *</label>
           <select name="dayName" class="form-select">
@@ -378,33 +572,49 @@ function openMenuFormModal(editingMenu, triggerEl, onSuccess) {
           <label class="form-label">Tanggal Layanan *</label>
           <input type="date" name="date" class="form-input" value="${escapeHtml(m.date)}" required />
         </div>
+        <div class="form-group">
+          <label class="form-label">Konfigurasi Target Porsi *</label>
+          <input type="number" name="plannedPortions" class="form-input" value="${m.plannedPortions}" min="0" required />
+        </div>
         <div class="form-group form-group--full">
           <label class="form-label">Nama Lengkap Menu (Karbohidrat, Lauk Hewani, Lauk Nabati, Sayur & Buah) *</label>
           <input type="text" name="name" class="form-input" value="${escapeHtml(m.name)}" placeholder="Contoh: Nasi Putih, Ayam Bumbu Rujak, Tahu Kukus, Sayur Sop & Pisang" required />
         </div>
         <div class="form-group">
-          <label class="form-label">Konfigurasi Target Porsi *</label>
-          <input type="number" name="plannedPortions" class="form-input" value="${m.plannedPortions}" min="50" required />
-        </div>
-        <div class="form-group">
           <label class="form-label">Estimasi Biaya Bahan / Porsi (Rp) *</label>
-          <input type="number" name="costEstimatePerPortion" class="form-input" value="${m.costEstimatePerPortion}" min="1000" required />
+          <input type="number" name="costEstimatePerPortion" class="form-input" value="${m.costEstimatePerPortion}" min="0" required />
         </div>
         <div class="form-group">
           <label class="form-label">Energi (kkal / porsi) *</label>
-          <input type="number" name="caloriesKcal" class="form-input" value="${m.caloriesKcal}" required />
+          <input type="number" step="0.1" min="0" name="caloriesKcal" class="form-input" value="${m.caloriesKcal}" required />
         </div>
         <div class="form-group">
           <label class="form-label">Protein (gram / porsi) *</label>
-          <input type="number" step="0.1" name="proteinGram" class="form-input" value="${m.proteinGram}" required />
+          <input type="number" step="0.1" min="0" name="proteinGram" class="form-input" value="${m.proteinGram}" required />
         </div>
         <div class="form-group">
           <label class="form-label">Karbohidrat (gram / porsi)</label>
-          <input type="number" step="0.1" name="carbsGram" class="form-input" value="${m.carbsGram}" />
+          <input type="number" step="0.1" min="0" name="carbsGram" class="form-input" value="${m.carbsGram}" />
         </div>
         <div class="form-group">
           <label class="form-label">Lemak (gram / porsi)</label>
-          <input type="number" step="0.1" name="fatGram" class="form-input" value="${m.fatGram}" />
+          <input type="number" step="0.1" min="0" name="fatGram" class="form-input" value="${m.fatGram}" />
+        </div>
+        <div class="form-group form-group--full" style="border-top:1px solid var(--border-subtle);padding-top:12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap;">
+            <label class="form-label" style="margin:0;">Komposisi Bahan Pangan & Gramasi / Porsi</label>
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="btn btn-secondary btn-sm" id="menu-auto-nutrition-btn">
+                ${renderIcon('calculator', { size: 14 })} Hitung Gizi (TKPI 2019)
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" id="menu-add-ing-btn">
+                ${renderIcon('plus', { size: 14 })} Tambah Bahan
+              </button>
+            </div>
+          </div>
+          <div id="menu-ingredients-list" style="display:flex;flex-direction:column;gap:8px;">
+            ${initialIngredients.map((ing) => buildIngredientRowHtml(ing)).join('')}
+          </div>
         </div>
       </form>
     `,
@@ -417,15 +627,84 @@ function openMenuFormModal(editingMenu, triggerEl, onSuccess) {
     onMount(dialog, close) {
       const formEl = dialog.querySelector('#menu-crud-form');
       const saveBtn = dialog.querySelector('#menu-save-btn');
+      const ingListEl = dialog.querySelector('#menu-ingredients-list');
+
+      const bindRemove = (scope) => {
+        scope.querySelectorAll('.ing-remove-btn').forEach((btn) => {
+          btn.addEventListener('click', () => btn.closest('.menu-ing-row')?.remove());
+        });
+      };
+      bindRemove(ingListEl);
+
+      dialog.querySelector('#menu-add-ing-btn')?.addEventListener('click', () => {
+        ingListEl.insertAdjacentHTML('beforeend', buildIngredientRowHtml());
+        bindRemove(ingListEl.lastElementChild);
+      });
+
+      dialog.querySelector('#menu-auto-nutrition-btn')?.addEventListener('click', async () => {
+        const ingredients = collectIngredientsFromContainer(ingListEl);
+        if (!ingredients.length) {
+          showToast({ title: 'Daftar Bahan Kosong', message: 'Tambahkan minimal satu bahan pangan terlebih dahulu.', type: 'warning' });
+          return;
+        }
+        const calcRes = await callApi('nutrition_calculate', { ingredients, portions: 1 });
+        if (!calcRes.success) {
+          showToast({ title: 'Gagal Menghitung Gizi', message: calcRes.error, type: 'danger' });
+          return;
+        }
+        const p = calcRes.data.perPortion;
+        formEl.querySelector('[name="caloriesKcal"]').value = p.caloriesKcal;
+        formEl.querySelector('[name="proteinGram"]').value = p.proteinGram;
+        formEl.querySelector('[name="carbsGram"]').value = p.carbsGram;
+        formEl.querySelector('[name="fatGram"]').value = p.fatGram;
+        showToast({
+          title: 'Kalkulasi Gizi TKPI Selesai',
+          message: `Energi: ${p.caloriesKcal} kkal • Protein: ${p.proteinGram}g`,
+          type: calcRes.data.unverifiedIngredients?.length ? 'warning' : 'success'
+        });
+      });
+
       saveBtn.addEventListener('click', async () => {
         const data = extractFormData(formEl);
         if (!data.name || data.name.length < 5) {
           showToast({ title: 'Validasi Menu', message: 'Nama lengkap menu wajib diisi (min. 5 karakter).', type: 'warning' });
           return;
         }
+        if (!data.date) {
+          showToast({ title: 'Validasi Menu', message: 'Tanggal layanan wajib diisi.', type: 'warning' });
+          return;
+        }
+        const planned = Number(data.plannedPortions);
+        if (data.plannedPortions === '' || !Number.isInteger(planned) || planned < 0) {
+          showToast({ title: 'Validasi Menu', message: 'Target porsi wajib berupa bilangan bulat >= 0.', type: 'warning' });
+          return;
+        }
+        const ingredients = collectIngredientsFromContainer(ingListEl);
+        for (const ing of ingredients) {
+          if (!ing.name) {
+            showToast({ title: 'Validasi Bahan', message: 'Setiap baris bahan wajib memiliki nama.', type: 'warning' });
+            return;
+          }
+          if (Number.isNaN(ing.amountGr) || ing.amountGr < 0) {
+            showToast({ title: 'Validasi Bahan', message: `Gramasi bahan "${ing.name}" tidak valid.`, type: 'warning' });
+            return;
+          }
+        }
+
+        const payload = {
+          ...data,
+          plannedPortions: planned,
+          caloriesKcal: data.caloriesKcal === '' ? 0 : Number(data.caloriesKcal),
+          proteinGram: data.proteinGram === '' ? 0 : Number(data.proteinGram),
+          carbsGram: data.carbsGram === '' ? 0 : Number(data.carbsGram),
+          fatGram: data.fatGram === '' ? 0 : Number(data.fatGram),
+          costEstimatePerPortion: data.costEstimatePerPortion === '' ? 0 : Number(data.costEstimatePerPortion),
+          ingredients
+        };
+        if (isEdit) payload.id = editingMenu.id;
+
         saveBtn.disabled = true;
         const fn = isEdit ? 'menus_update' : 'menus_create';
-        const payload = isEdit ? { ...data, id: editingMenu.id } : data;
         const res = await callApi(fn, payload);
         saveBtn.disabled = false;
         if (res.success) {
@@ -436,6 +715,8 @@ function openMenuFormModal(editingMenu, triggerEl, onSuccess) {
           });
           close();
           if (typeof onSuccess === 'function') onSuccess();
+        } else {
+          showToast({ title: 'Gagal Menyimpan Menu', message: res.error, type: 'danger' });
         }
       });
     }
@@ -482,6 +763,7 @@ function openMenuReviewModal(menu, triggerEl, onSuccess) {
         const reviewer = store.state.session?.user?.name || 'Dr. Hendra Wijaya, M.Gz';
         btn.disabled = true;
         const res = await callApi('menus_review', { id: menu.id, decision, reviewNotes, reviewer });
+        btn.disabled = false;
         if (res.success) {
           showToast({
             title: `Status Menu: ${decision}`,
@@ -490,6 +772,8 @@ function openMenuReviewModal(menu, triggerEl, onSuccess) {
           });
           close();
           if (typeof onSuccess === 'function') onSuccess();
+        } else {
+          showToast({ title: 'Gagal Menyimpan Keputusan', message: res.error, type: 'danger' });
         }
       });
     }

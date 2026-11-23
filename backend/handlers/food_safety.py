@@ -23,8 +23,11 @@ def hygiene_get_checklist(payload=None):
 @eel.expose
 @safe_handler
 def hygiene_save_checklist(payload=None):
-    require_access("edit_hygiene")
-    return domain_service(SERVICE).save_checklist(as_payload(payload))
+    session = require_access("edit_hygiene")
+    data = as_payload(payload)
+    if not str(data.get("inspectorName") or "").strip():
+        data = {**data, "inspectorName": session.user.name}
+    return domain_service(SERVICE).save_checklist(data)
 
 
 @eel.expose
@@ -37,8 +40,11 @@ def slhs_list(payload=None):
 @eel.expose
 @safe_handler
 def incidents_create(payload=None):
-    require_access("edit_hygiene")
-    return domain_service(SERVICE).create_incident(as_payload(payload))
+    session = require_access("edit_hygiene")
+    data = as_payload(payload)
+    if not str(data.get("reportedBy") or "").strip():
+        data = {**data, "reportedBy": session.user.name}
+    return domain_service(SERVICE).create_incident(data)
 
 
 @eel.expose

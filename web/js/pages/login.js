@@ -94,9 +94,13 @@ export function renderLoginPage(containerEl, onLoginSuccess) {
               ${renderIcon(isDemo ? 'database' : 'plug', { size: 14 })}
               <span>${isDemo ? 'DEMO AUTHENTICATION MODE' : 'PYTHON EEL AUTH MODE'}</span>
             </span>
-            <button type="button" class="btn btn-ghost btn-sm" id="login-expired-sim-btn" title="Uji Tampilan Sesi Berakhir">
+            ${
+              isDemo
+                ? `<button type="button" class="btn btn-ghost btn-sm" id="login-expired-sim-btn" title="Uji Tampilan Sesi Berakhir">
               Simulasi Sesi Habis
-            </button>
+            </button>`
+                : ''
+            }
           </div>
 
           ${
@@ -137,8 +141,8 @@ export function renderLoginPage(containerEl, onLoginSuccess) {
                   name="email"
                   class="form-input"
                   style="padding-left:36px;"
-                  placeholder="kepala@dapurgizi.id"
-                  value="kepala@dapurgizi.id"
+                  placeholder="nama@sppg.dapurgizi.id"
+                  value="${isDemo ? 'kepala@dapurgizi.id' : ''}"
                   required
                   autocomplete="username"
                 />
@@ -163,7 +167,7 @@ export function renderLoginPage(containerEl, onLoginSuccess) {
                   class="form-input"
                   style="padding-left:36px;padding-right:40px;"
                   placeholder="Masukkan kata sandi"
-                  value="demo123"
+                  value="${isDemo ? 'demo123' : ''}"
                   required
                   autocomplete="current-password"
                 />
@@ -313,7 +317,7 @@ export function renderLoginPage(containerEl, onLoginSuccess) {
             </p>
             <div class="form-group">
               <label class="form-label" for="reset-email-input">Email Terdaftar</label>
-              <input type="email" id="reset-email-input" class="form-input" value="kepala@dapurgizi.id" required />
+              <input type="email" id="reset-email-input" class="form-input" value="${isDemo ? 'kepala@dapurgizi.id' : ''}" placeholder="nama@sppg.dapurgizi.id" required />
             </div>
             <div id="reset-feedback" style="font-size:12.5px;"></div>
           </form>

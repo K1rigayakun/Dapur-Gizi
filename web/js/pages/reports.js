@@ -10,8 +10,9 @@
 
 import { renderIcon } from '../components/icon.js';
 import { callApi } from '../services/api.js';
+import { store } from '../state.js';
 import { showToast } from '../components/toast.js';
-import { downloadCsvFile, escapeHtml } from '../utils/format.js';
+import { downloadCsvFile, escapeHtml, formatDateID } from '../utils/format.js';
 import { animatePageEnter, bindInteractiveButtons } from '../utils/motion.js';
 
 const reportState = {
@@ -30,8 +31,38 @@ const REPORT_TYPES = [
 
 export async function renderReportsPage(containerEl) {
   if (!containerEl) return;
-  const res = await callApi('reports_generate', reportState);
-  if (!res.success) return;
+  const [res, settingsRes] = await Promise.all([
+    callApi('reports_generate', reportState),
+    callApi('settings_get')
+  ]);
+
+  const unitSettings = settingsRes && settingsRes.success && settingsRes.data ? settingsRes.data.settings || {} : {};
+  const unitName = unitSettings.unitName || store.state.unitName || store.state.session?.user?.unit || 'Satuan Pelayanan Pemenuhan Gizi (SPPG)';
+  const headName = unitSettings.headName || store.state.session?.user?.name || 'Kepala SPPG';
+  const city = unitSettings.city || 'Wilayah Operasional SPPG';
+  const isDemo = store.state.backendMode === 'DEMO';
+
+  if (!res.success) {
+    containerEl.innerHTML = `
+      <div class="page-header">
+        <div class="page-header__title-group">
+          <span class="page-header__eyebrow">${renderIcon('file-bar-chart', { size: 14 })} PUSAT PELAPORAN & DOKUMEN EKSPOR</span>
+          <h1 class="page-header__title">Laporan Operasional & Ekspor Data SPPG</h1>
+        </div>
+      </div>
+      <div class="dg-state-box">
+        <p class="text-danger">${escapeHtml(res.error)}</p>
+        <button type="button" class="btn btn-primary btn-sm mt-2" id="rep-error-reset-btn">Reset Periode & Muat Ulang</button>
+      </div>
+    `;
+    containerEl.querySelector('#rep-error-reset-btn')?.addEventListener('click', () => {
+      reportState.reportType = 'production';
+      reportState.startDate = '2026-11-01';
+      reportState.endDate = '2026-11-30';
+      renderReportsPage(containerEl);
+    });
+    return;
+  }
 
   const rep = res.data;
 
@@ -93,7 +124,7 @@ export async function renderReportsPage(containerEl) {
           <img src="assets/images/logo-dapurgizi.svg" alt="DapurGizi" style="width:44px;height:44px;" />
           <div>
             <div style="font-size:11px;font-weight:800;color:var(--color-primary);letter-spacing:0.06em;">
-              SATUAN PELAYANAN PEMENUHAN GIZI (SPPG) — KOTA MEDAN BARU UNIT 04
+              SATUAN PELAYANAN PEMENUHAN GIZI (SPPG) — ${escapeHtml(unitName)}
             </div>
             <h2 style="font-size:18px;font-weight:800;color:var(--text-primary);">${escapeHtml(rep.title)}</h2>
             <div style="font-size:12px;color:var(--text-secondary);">Periode Laporan: <strong>${escapeHtml(rep.period)}</strong></div>
@@ -132,12 +163,12 @@ export async function renderReportsPage(containerEl) {
 
       <div style="margin-top:20px;display:flex;justify-content:space-between;align-items:flex-end;font-size:12px;color:var(--text-secondary);">
         <div>
-          Dicetak melalui Sistem Desktop DapurGizi • Status Data: Simulasi Operasional SPPG
+          Dicetak melalui Sistem Desktop DapurGizi • Status Data: ${isDemo ? 'Simulasi Operasional Demo' : 'Database Operasional (Python Eel)'}
         </div>
         <div style="text-align:center;min-width:200px;">
-          <div>Medan, 12 November 2026</div>
+          <div>${escapeHtml(city)}, ${formatDateID(store.state.selectedOperationDate)}</div>
           <div style="margin-top:36px;font-weight:700;color:var(--text-primary);border-top:1px solid var(--border-strong);padding-top:4px;">
-            Dr. Hendra Wijaya, M.Gz (Kepala SPPG)
+            ${escapeHtml(headName)} (Kepala SPPG)
           </div>
         </div>
       </div>
@@ -155,8 +186,18 @@ export async function renderReportsPage(containerEl) {
   });
 
   containerEl.querySelector('#rep-apply-filter-btn')?.addEventListener('click', () => {
-    reportState.startDate = containerEl.querySelector('#rep-start-date').value || '2026-11-01';
-    reportState.endDate = containerEl.querySelector('#rep-end-date').value || '2026-11-30';
+    const nextStart = containerEl.querySelector('#rep-start-date').value;
+    const nextEnd = containerEl.querySelector('#rep-end-date').value;
+    if (!nextStart || !nextEnd) {
+      showToast({ title: 'Filter Tidak Lengkap', message: 'Tanggal awal dan akhir wajib diisi.', type: 'warning' });
+      return;
+    }
+    if (nextStart > nextEnd) {
+      showToast({ title: 'Rentang Tanggal Tidak Valid', message: 'Tanggal awal tidak boleh lebih besar dari tanggal akhir.', type: 'warning' });
+      return;
+    }
+    reportState.startDate = nextStart;
+    reportState.endDate = nextEnd;
     showToast({
       title: 'Filter Periode Diterapkan',
       message: `Menampilkan laporan periode ${reportState.startDate} s/d ${reportState.endDate}.`,
@@ -165,18 +206,41 @@ export async function renderReportsPage(containerEl) {
     renderReportsPage(containerEl);
   });
 
-  containerEl.querySelector('#rep-export-csv-btn')?.addEventListener('click', () => {
-    downloadCsvFile(
-      `DapurGizi_Laporan_${rep.reportType}_${reportState.startDate}_${reportState.endDate}.csv`,
-      rep.headers,
-      rep.rows
-    );
-    showToast({
-      title: 'File CSV Berhasil Diunduh',
-      message: `${rep.title} (${rep.rows.length} baris) telah diekspor dalam format UTF-8 CSV kompatibel Excel.`,
-      type: 'success'
+  const exportBtn = containerEl.querySelector('#rep-export-csv-btn');
+  if (exportBtn) {
+    exportBtn.addEventListener('click', async () => {
+      exportBtn.disabled = true;
+      const expRes = await callApi('reports_export', reportState);
+      exportBtn.disabled = false;
+      if (!expRes.success) {
+        showToast({ title: 'Gagal Mengekspor CSV', message: expRes.error, type: 'danger' });
+        return;
+      }
+      const d = expRes.data || rep;
+      if (typeof d.content === 'string') {
+        const blob = new Blob([d.content], { type: d.mimeType || 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = d.filename || `DapurGizi_Laporan_${d.reportType}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } else {
+        downloadCsvFile(
+          `DapurGizi_Laporan_${d.reportType}_${reportState.startDate}_${reportState.endDate}.csv`,
+          d.headers,
+          d.rows
+        );
+      }
+      showToast({
+        title: 'File CSV Berhasil Diunduh',
+        message: `${d.title} (${(d.rows || []).length} baris) telah diekspor dalam format UTF-8 CSV kompatibel Excel.`,
+        type: 'success'
+      });
     });
-  });
+  }
 
   containerEl.querySelector('#rep-print-pdf-btn')?.addEventListener('click', () => {
     showToast({

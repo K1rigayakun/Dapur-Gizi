@@ -20,7 +20,10 @@ let selectedCat = 'ALL';
 export async function renderNotificationsPage(containerEl, onNavigate) {
   if (!containerEl) return;
   const res = await callApi('notifications_list');
-  if (!res.success) return;
+  if (!res.success) {
+    containerEl.innerHTML = `<div class="dg-state-box"><p class="text-danger">${escapeHtml(res.error)}</p></div>`;
+    return;
+  }
 
   const allItems = res.data.items || [];
   store.setUnreadCount(res.data.unreadCount);
@@ -65,9 +68,16 @@ export async function renderNotificationsPage(containerEl, onNavigate) {
       </div>
 
       <div style="display:flex;flex-direction:column;gap:10px;">
-        ${items
-          .map(
-            (n) => `
+        ${
+          items.length === 0
+            ? `<div class="dg-state-box">
+                <div style="color:var(--text-muted);">${renderIcon('bell', { size: 32 })}</div>
+                <strong>Tidak Ada Notifikasi</strong>
+                <p style="font-size:12.5px;color:var(--text-secondary);">Belum ada pemberitahuan pada kategori ini.</p>
+              </div>`
+            : items
+                .map(
+                  (n) => `
           <div
             class="glass-panel"
             style="padding:14px 18px;border-color:${
@@ -107,8 +117,9 @@ export async function renderNotificationsPage(containerEl, onNavigate) {
             </div>
           </div>
         `
-          )
-          .join('')}
+                )
+                .join('')
+        }
       </div>
     </div>
   `;
@@ -133,6 +144,8 @@ export async function renderNotificationsPage(containerEl, onNavigate) {
         type: 'success'
       });
       renderNotificationsPage(containerEl, onNavigate);
+    } else {
+      showToast({ title: 'Gagal Menandai Notifikasi', message: upd.error, type: 'danger' });
     }
   });
 
@@ -143,6 +156,8 @@ export async function renderNotificationsPage(containerEl, onNavigate) {
       if (upd.success) {
         store.setUnreadCount(upd.data.unreadCount);
         renderNotificationsPage(containerEl, onNavigate);
+      } else {
+        showToast({ title: 'Gagal Memperbarui Notifikasi', message: upd.error, type: 'danger' });
       }
     });
   });
@@ -152,7 +167,11 @@ export async function renderNotificationsPage(containerEl, onNavigate) {
       const id = btn.getAttribute('data-id');
       const route = btn.getAttribute('data-route') || 'dashboard';
       const upd = await callApi('notifications_mark_read', { id });
-      if (upd.success) store.setUnreadCount(upd.data.unreadCount);
+      if (upd.success) {
+        store.setUnreadCount(upd.data.unreadCount);
+      } else {
+        showToast({ title: 'Gagal Menandai Notifikasi', message: upd.error, type: 'danger' });
+      }
       if (typeof onNavigate === 'function') onNavigate(route);
     });
   });

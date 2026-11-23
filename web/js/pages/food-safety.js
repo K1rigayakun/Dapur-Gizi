@@ -10,6 +10,8 @@
 
 import { renderIcon } from '../components/icon.js';
 import { callApi } from '../services/api.js';
+import { store } from '../state.js';
+import { canPerformAction } from '../utils/permissions.js';
 import { openModal } from '../components/modal.js';
 import { showToast } from '../components/toast.js';
 import { extractFormData } from '../components/form.js';
@@ -24,14 +26,21 @@ import {
 
 export async function renderFoodSafetyPage(containerEl) {
   if (!containerEl) return;
+  const userRole = store.state.session?.user?.role || '';
+  const canEdit = canPerformAction(userRole, 'canEditHygiene', store.state.roleMatrix);
+
   const res = await callApi('hygiene_get_checklist');
-  if (!res.success) return;
+  if (!res.success) {
+    containerEl.innerHTML = `<div class="dg-state-box"><p class="text-danger">${escapeHtml(res.error)}</p></div>`;
+    return;
+  }
 
   const { checklist, slhsCertificates, incidents, foodWaste } = res.data;
   const items = checklist.items || [];
   const checkedCount = items.filter((i) => i.checked).length;
   const completionPct = items.length > 0 ? Math.round((checkedCount / items.length) * 100) : 100;
   const totalWasteKg = (foodWaste || []).reduce((s, w) => s + Number(w.weightKg || 0), 0).toFixed(1);
+  const slhsAlertCount = (slhsCertificates || []).filter((c) => c.status !== 'Aktif').length;
 
   containerEl.innerHTML = `
     <div class="page-header">
@@ -43,14 +52,20 @@ export async function renderFoodSafetyPage(containerEl) {
         </p>
       </div>
       <div class="page-header__actions">
-        <button type="button" class="btn btn-secondary btn-liquid" id="fs-add-waste-btn">
-          ${renderIcon('scale', { size: 16 })}
-          <span>Catat Food Waste</span>
-        </button>
-        <button type="button" class="btn btn-primary btn-liquid btn-magnetic" id="fs-add-incident-btn">
-          ${renderIcon('alert-triangle', { size: 16 })}
-          <span>Lapor Insiden Keamanan Pangan</span>
-        </button>
+        ${
+          canEdit
+            ? `
+          <button type="button" class="btn btn-secondary btn-liquid" id="fs-add-waste-btn">
+            ${renderIcon('scale', { size: 16 })}
+            <span>Catat Food Waste</span>
+          </button>
+          <button type="button" class="btn btn-primary btn-liquid btn-magnetic" id="fs-add-incident-btn">
+            ${renderIcon('alert-triangle', { size: 16 })}
+            <span>Lapor Insiden Keamanan Pangan</span>
+          </button>
+        `
+            : ''
+        }
       </div>
     </div>
 
@@ -74,7 +89,9 @@ export async function renderFoodSafetyPage(containerEl) {
         </div>
         <div class="kpi-glass-card__value">${slhsCertificates.length} Dokumen</div>
         <div class="kpi-glass-card__meta">
-          <span class="badge badge-warning">1 Pengingat Perpanjangan (16 Hari)</span>
+          <span class="badge ${slhsAlertCount > 0 ? 'badge-warning' : 'badge-success'}">
+            ${slhsAlertCount > 0 ? `${slhsAlertCount} Perlu Perhatian / Perpanjangan` : 'Seluruh Dokumen Aktif'}
+          </span>
         </div>
       </div>
 
@@ -104,13 +121,14 @@ export async function renderFoodSafetyPage(containerEl) {
           ${items
             .map(
               (item) => `
-            <div class="checklist-item ${item.checked ? 'is-checked' : ''}" data-check-id="${escapeHtml(item.id)}">
+            <div class="checklist-item ${item.checked ? 'is-checked' : ''}" data-check-id="${escapeHtml(item.id)}" style="cursor:${canEdit ? 'pointer' : 'default'};">
               <div style="display:flex;align-items:flex-start;gap:12px;">
                 <input
                   type="checkbox"
                   ${item.checked ? 'checked' : ''}
+                  ${canEdit ? '' : 'disabled'}
                   aria-label="${escapeHtml(item.area)}"
-                  style="width:18px;height:18px;margin-top:2px;accent-color:var(--color-primary);cursor:pointer;"
+                  style="width:18px;height:18px;margin-top:2px;accent-color:var(--color-primary);cursor:${canEdit ? 'pointer' : 'not-allowed'};"
                 />
                 <div>
                   <div style="font-weight:700;font-size:13px;color:var(--text-primary);">
@@ -272,28 +290,39 @@ export async function renderFoodSafetyPage(containerEl) {
   bindInteractiveButtons(containerEl);
   animateProgressFill(containerEl);
 
-  // Interactive checklist toggle
-  containerEl.querySelectorAll('.checklist-item').forEach((row) => {
-    row.addEventListener('click', async () => {
-      const id = row.getAttribute('data-check-id');
-      const current = items.find((i) => i.id === id);
-      if (!current) return;
-      const upd = await callApi('hygiene_save_checklist', {
-        itemId: id,
-        checked: !current.checked
-      });
-      if (upd.success) {
-        animateStatusTransition(row);
-        showToast({
-          title: `Checklist ${id} Diperbarui`,
-          message: `Status verifikasi "${current.area}" disimpan.`,
-          type: 'success',
-          duration: 2000
+  // Interactive checklist toggle (guarded by canEdit and protected against desync)
+  if (canEdit) {
+    let toggleBusy = false;
+    containerEl.querySelectorAll('.checklist-item').forEach((row) => {
+      const cb = row.querySelector('input[type="checkbox"]');
+      row.addEventListener('click', async (evt) => {
+        if (evt.target === cb) evt.preventDefault();
+        if (toggleBusy) return;
+        const id = row.getAttribute('data-check-id');
+        const current = items.find((i) => i.id === id);
+        if (!current) return;
+        toggleBusy = true;
+        const upd = await callApi('hygiene_save_checklist', {
+          itemId: id,
+          checked: !current.checked
         });
-        renderFoodSafetyPage(containerEl);
-      }
+        toggleBusy = false;
+        if (upd.success) {
+          animateStatusTransition(row);
+          showToast({
+            title: `Checklist ${id} Diperbarui`,
+            message: `Status verifikasi "${current.area}" disimpan.`,
+            type: 'success',
+            duration: 2000
+          });
+          renderFoodSafetyPage(containerEl);
+        } else {
+          if (cb) cb.checked = Boolean(current.checked);
+          showToast({ title: 'Gagal Memperbarui Checklist', message: upd.error, type: 'danger' });
+        }
+      });
     });
-  });
+  }
 
   // Incident detail modal
   containerEl.querySelectorAll('.inc-detail-btn').forEach((btn) => {
@@ -308,7 +337,7 @@ export async function renderFoodSafetyPage(containerEl) {
             <div><strong>Judul Insiden:</strong> ${escapeHtml(inc.title)}</div>
             <div><strong>Tanggal & Lokasi:</strong> ${escapeHtml(inc.date)} • ${escapeHtml(inc.location)}</div>
             <div><strong>Dilaporkan Oleh:</strong> ${escapeHtml(inc.reportedBy)}</div>
-            <div><strong>Status Penanganan:</strong> <span class="badge badge-success">${escapeHtml(inc.status)}</span></div>
+            <div><strong>Status Penanganan:</strong> <span class="badge ${inc.status === 'Terselesaikan' ? 'badge-success' : inc.status === 'Ditutup' ? 'badge-neutral' : 'badge-info'}">${escapeHtml(inc.status)}</span></div>
             <div style="padding:12px;border-radius:10px;background:var(--bg-surface-muted);">
               <strong>Tindakan Korektif yang Dilakukan:</strong>
               <p style="margin-top:4px;color:var(--text-secondary);">${escapeHtml(inc.actionTaken)}</p>
@@ -343,6 +372,7 @@ export async function renderFoodSafetyPage(containerEl) {
                 <option value="Rendah">Rendah</option>
                 <option value="Sedang" selected>Sedang</option>
                 <option value="Tinggi">Tinggi</option>
+                <option value="Kritis">Kritis</option>
               </select>
             </div>
             <div class="form-group form-group--full">
@@ -359,13 +389,21 @@ export async function renderFoodSafetyPage(containerEl) {
           const saveBtn = dialog.querySelector('#save-inc-btn');
           const formEl = dialog.querySelector('#inc-form');
           saveBtn.addEventListener('click', async () => {
+            if (!formEl.reportValidity()) return;
             const data = extractFormData(formEl);
-            if (!data.title) return;
+            if (!data.title) {
+              showToast({ title: 'Data Belum Lengkap', message: 'Judul temuan insiden wajib diisi.', type: 'warning' });
+              return;
+            }
+            saveBtn.disabled = true;
             const r = await callApi('incidents_create', data);
+            saveBtn.disabled = false;
             if (r.success) {
               showToast({ title: 'Insiden Tercatat', message: data.title, type: 'warning' });
               close();
               renderFoodSafetyPage(containerEl);
+            } else {
+              showToast({ title: 'Gagal Melaporkan Insiden', message: r.error, type: 'danger' });
             }
           });
         }
@@ -384,7 +422,7 @@ export async function renderFoodSafetyPage(containerEl) {
           <form id="waste-form" class="form-grid">
             <div class="form-group">
               <label class="form-label">Tanggal Pencatatan *</label>
-              <input type="date" name="date" class="form-input" value="2026-11-12" required />
+              <input type="date" name="date" class="form-input" value="${escapeHtml(store.state.selectedOperationDate || '2026-11-12')}" required />
             </div>
             <div class="form-group">
               <label class="form-label">Berat Sisa Pangan (kg) *</label>
@@ -412,12 +450,17 @@ export async function renderFoodSafetyPage(containerEl) {
           const saveBtn = dialog.querySelector('#save-waste-btn');
           const formEl = dialog.querySelector('#waste-form');
           saveBtn.addEventListener('click', async () => {
+            if (!formEl.reportValidity()) return;
             const data = extractFormData(formEl);
+            saveBtn.disabled = true;
             const r = await callApi('food_waste_create', data);
+            saveBtn.disabled = false;
             if (r.success) {
               showToast({ title: 'Food Waste Dicatat', message: `${data.weightKg} kg sisa pangan berhasil disimpan.`, type: 'success' });
               close();
               renderFoodSafetyPage(containerEl);
+            } else {
+              showToast({ title: 'Gagal Mencatat Food Waste', message: r.error, type: 'danger' });
             }
           });
         }

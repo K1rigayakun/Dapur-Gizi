@@ -35,12 +35,12 @@ export const ROUTE_RENDERERS = {
 
 export async function navigateTo(routeId, contentMountEl, onRouteChanged) {
   if (!contentMountEl) return;
-  const userRole = store.state.session?.user?.role || 'Kepala SPPG';
+  const userRole = store.state.session?.user?.role || '';
 
   if (!canAccessModule(userRole, routeId, store.state.roleMatrix)) {
     showToast({
       title: 'Akses Modul Dibatasi',
-      message: `Peran "${userRole}" tidak memiliki izin mengakses modul tersebut.`,
+      message: `Peran "${userRole || 'Tidak Dikenal'}" tidak memiliki izin mengakses modul tersebut.`,
       type: 'warning'
     });
     routeId = 'dashboard';

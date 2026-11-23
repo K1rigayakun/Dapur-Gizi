@@ -1,194 +1,377 @@
+"""DapurGizi — Distribution & Delivery Operational Service (Module G).
+
+Implements delivery scheduling, status workflow transitions
+('Siap Kirim' -> 'Dalam Perjalanan' -> 'Diterima'), receipt confirmation,
+portion discrepancy auditing, and decoupled repository protocol.
+"""
+
 from __future__ import annotations
-from dataclasses import dataclass, field, asdict
+
+import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Protocol
-import uuid
+
+VALID_DISTRIBUTION_STATUSES: tuple[str, ...] = (
+    "Siap Kirim",
+    "Dalam Perjalanan",
+    "Diterima",
+)
 
 
 class DistributionRepositoryProtocol(Protocol):
+    """Repository contract required by DistributionService."""
+
     def list(self, filters: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]: ...
+
     def get_by_id(self, record_id: str) -> Optional[Dict[str, Any]]: ...
+
     def insert(self, record: Dict[str, Any]) -> Dict[str, Any]: ...
+
     def update(self, record_id: str, changes: Dict[str, Any]) -> Dict[str, Any]: ...
+
     def get_production_batch(self, batch_id: str) -> Optional[Dict[str, Any]]: ...
+
     def get_destination(self, destination_id: str) -> Optional[Dict[str, Any]]: ...
 
 
 class InMemoryDistributionRepository:
-    def __init__(self) -> None:
-        self._records: Dict[str, Dict[str, Any]] = {
-            "dist-001": {
-                "id": "dist-001",
-                "routeCode": "RT-01",
-                "date": "2026-11-21",
-                "destinationId": "dest-01",
-                "destinationName": "SDN 01 Medan Baru",
-                "destinationType": "Sekolah Dasar",
-                "address": "Jl. Pendidikan No. 12, Medan",
-                "driverName": "Budi Santoso",
-                "departureTime": "07:30",
-                "etaTime": "08:15",
-                "dispatchedPortions": 250,
-                "receivedPortions": None,
-                "receivedTime": None,
-                "receiverName": None,
-                "discrepancy": 0,
-                "status": "Dalam Perjalanan",
-                "notes": "Pengiriman pagi gelombang 1",
-                "statusHistory": [
-                    {"status": "Siap Kirim", "timestamp": "2026-11-21T07:00:00"},
-                    {"status": "Dalam Perjalanan", "timestamp": "2026-11-21T07:30:00"},
-                ],
-            }
-        }
-        self._batches: Dict[str, Dict[str, Any]] = {
-            "batch-001": {"id": "batch-001", "portions": 500}
-        }
-        self._destinations: Dict[str, Dict[str, Any]] = {
-            "dest-01": {
-                "id": "dest-01",
-                "name": "SDN 01 Medan Baru",
-                "type": "Sekolah Dasar",
-                "address": "Jl. Pendidikan No. 12, Medan",
-            },
-            "dest-02": {
-                "id": "dest-02",
-                "name": "Posyandu Melati II",
-                "type": "Posyandu",
-                "address": "Jl. Melati No. 45, Medan",
-            },
-        }
+    """In-memory repository for unit testing and offline development."""
+
+    def __init__(
+        self,
+        initial_records: Optional[List[Dict[str, Any]]] = None,
+        batches: Optional[Dict[str, Dict[str, Any]]] = None,
+        destinations: Optional[Dict[str, Dict[str, Any]]] = None,
+    ) -> None:
+        self._records: Dict[str, Dict[str, Any]] = {}
+        for rec in initial_records or []:
+            stored = dict(rec)
+            rec_id = str(stored.get("id") or f"dist-{uuid.uuid4().hex[:8]}")
+            stored["id"] = rec_id
+            self._records[rec_id] = stored
+        self._batches: Dict[str, Dict[str, Any]] = dict(batches or {})
+        self._destinations: Dict[str, Dict[str, Any]] = dict(destinations or {})
 
     def list(self, filters: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
-        items = list(self._records.values())
-        if filters and filters.get("status"):
-            items = [i for i in items if i["status"] == filters["status"]]
+        items = [dict(r) for r in self._records.values()]
+        if filters:
+            date_filter = str(filters.get("date") or "").strip()
+            if date_filter and date_filter != "ALL":
+                items = [i for i in items if i.get("date") == date_filter]
+            status_filter = str(filters.get("status") or "").strip()
+            if status_filter and status_filter != "ALL":
+                items = [i for i in items if i.get("status") == status_filter]
+        items.sort(key=lambda r: (str(r.get("date", "")), str(r.get("routeCode", ""))))
         return items
 
     def get_by_id(self, record_id: str) -> Optional[Dict[str, Any]]:
-        return self._records.get(record_id)
+        rec = self._records.get(str(record_id))
+        return dict(rec) if rec else None
 
     def insert(self, record: Dict[str, Any]) -> Dict[str, Any]:
-        self._records[record["id"]] = record
-        return record
+        stored = dict(record)
+        rec_id = str(stored.get("id") or f"dist-{uuid.uuid4().hex[:8]}")
+        stored["id"] = rec_id
+        self._records[rec_id] = stored
+        return dict(stored)
 
     def update(self, record_id: str, changes: Dict[str, Any]) -> Dict[str, Any]:
-        if record_id not in self._records:
+        key = str(record_id)
+        if key not in self._records:
             raise LookupError(f"Distribusi {record_id} tidak ditemukan.")
-        self._records[record_id].update(changes)
-        return self._records[record_id]
+        self._records[key].update(dict(changes))
+        return dict(self._records[key])
 
     def get_production_batch(self, batch_id: str) -> Optional[Dict[str, Any]]:
-        return self._batches.get(batch_id)
+        rec = self._batches.get(str(batch_id))
+        return dict(rec) if rec else None
 
     def get_destination(self, destination_id: str) -> Optional[Dict[str, Any]]:
-        return self._destinations.get(destination_id)
+        rec = self._destinations.get(str(destination_id))
+        return dict(rec) if rec else None
 
 
 class DistributionService:
-    VALID_STATUSES = ["Siap Kirim", "Dalam Perjalanan", "Diterima"]
+    """Domain service for MBG meal distribution routes and receipt confirmation."""
+
+    VALID_STATUSES = list(VALID_DISTRIBUTION_STATUSES)
 
     def __init__(self, repository: DistributionRepositoryProtocol) -> None:
         self.repository = repository
 
-    def list(self, payload: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
-        return self.repository.list(payload or {})
+    @staticmethod
+    def _parse_strict_int(value: Any, error_msg: str) -> int:
+        if isinstance(value, bool) or value is None or value == "":
+            raise ValueError(error_msg)
+        if isinstance(value, float) and not value.is_integer():
+            raise ValueError(error_msg)
+        if isinstance(value, str):
+            text = value.strip()
+            if not text or "." in text or "," in text:
+                raise ValueError(error_msg)
+            value = text
+        try:
+            return int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(error_msg) from exc
 
-    def create(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        dest_name = (payload.get("destinationName") or "").strip()
+    def list(self, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        filters = dict(payload or {})
+        date_val = str(filters.get("date") or "").strip()
+        if not date_val or date_val == "ALL":
+            filters.pop("date", None)
+        status_val = str(filters.get("status") or "").strip()
+        if not status_val or status_val == "ALL":
+            filters.pop("status", None)
+
+        items = self.repository.list(filters)
+        if date_val and date_val != "ALL":
+            items = [i for i in items if i.get("date") == date_val]
+        if status_val and status_val != "ALL":
+            items = [i for i in items if i.get("status") == status_val]
+        return {"items": items}
+
+    def create(self, payload: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        if not payload or not isinstance(payload, dict):
+            raise ValueError("Payload distribusi tidak boleh kosong.")
+
+        dest_name = str(payload.get("destinationName") or "").strip()
         if not dest_name:
             raise ValueError("Tujuan distribusi wajib diisi.")
 
-        date_str = (payload.get("date") or "").strip()
+        date_str = str(payload.get("date") or "").strip()
         try:
             datetime.strptime(date_str, "%Y-%m-%d")
-        except ValueError:
-            raise ValueError("Format tanggal tidak valid (gunakan YYYY-MM-DD).")
+        except ValueError as exc:
+            raise ValueError("Format tanggal tidak valid (gunakan YYYY-MM-DD).") from exc
 
-        portions = int(payload.get("dispatchedPortions", -1))
+        portions = self._parse_strict_int(
+            payload.get("dispatchedPortions"),
+            "Jumlah porsi dikirim harus berupa angka bulat.",
+        )
         if portions <= 0:
             raise ValueError("Jumlah porsi dikirim harus lebih dari 0.")
 
-        batch_id = payload.get("batchId")
-        if batch_id and not self.repository.get_production_batch(batch_id):
+        batch_id = payload.get("batchId") or payload.get("productionId")
+        if batch_id and not self.repository.get_production_batch(str(batch_id)):
             raise LookupError("Batch produksi tidak ditemukan.")
 
+        destination_id = payload.get("destinationId")
+        if destination_id and not self.repository.get_destination(str(destination_id)):
+            raise LookupError("Tujuan distribusi tidak terdaftar pada master destinasi.")
+
+        route_code = str(payload.get("routeCode") or "").strip()
+        if not route_code:
+            route_code = f"RT-{uuid.uuid4().hex[:4].upper()}"
+
+        # Enforce unique (date, routeCode) aligned with distribution_date_route_idx
+        existing_on_date = self.repository.list({"date": date_str})
+        for row in existing_on_date:
+            if (
+                row.get("date") == date_str
+                and str(row.get("routeCode") or "").strip().upper() == route_code.upper()
+            ):
+                raise ValueError(
+                    f"Kode rute '{route_code}' pada tanggal {date_str} sudah terdaftar."
+                )
+
+        status = str(payload.get("status") or "Siap Kirim").strip()
+        if status not in VALID_DISTRIBUTION_STATUSES:
+            raise ValueError(
+                f"Status distribusi '{status}' tidak valid. Pilihan: {', '.join(VALID_DISTRIBUTION_STATUSES)}."
+            )
+        if status == "Diterima":
+            raise ValueError(
+                "Rute distribusi baru tidak dapat langsung berstatus 'Diterima'. Gunakan konfirmasi serah terima."
+            )
+
         now_iso = datetime.now().isoformat(timespec="seconds")
-        record = {
-            "id": f"dist-{uuid.uuid4().hex[:6]}",
-            "routeCode": payload.get("routeCode") or f"RT-{uuid.uuid4().hex[:3].upper()}",
+        record: Dict[str, Any] = {
+            "id": str(payload.get("id") or f"dist-{uuid.uuid4().hex[:8]}"),
+            "routeCode": route_code,
             "date": date_str,
-            "destinationId": payload.get("destinationId"),
+            "destinationId": destination_id,
             "destinationName": dest_name,
-            "destinationType": payload.get("destinationType") or "Sekolah",
-            "address": payload.get("address") or "-",
-            "driverName": payload.get("driverName") or "Belum ditugaskan",
-            "departureTime": payload.get("departureTime") or "-",
-            "etaTime": payload.get("etaTime") or "-",
+            "destinationType": str(payload.get("destinationType") or "Sekolah Dasar").strip(),
+            "address": str(payload.get("address") or "-").strip(),
+            "driverName": str(payload.get("driverName") or "Belum ditugaskan").strip(),
+            "departureTime": str(payload.get("departureTime") or "-").strip(),
+            "etaTime": str(payload.get("etaTime") or "-").strip(),
             "dispatchedPortions": portions,
-            "receivedPortions": None,
-            "receivedTime": None,
-            "receiverName": None,
+            "receivedPortions": 0,
+            "receivedTime": "-",
+            "receiverName": "-",
             "discrepancy": 0,
-            "status": "Siap Kirim",
-            "notes": payload.get("notes") or "",
-            "statusHistory": [{"status": "Siap Kirim", "timestamp": now_iso}],
+            "status": status,
+            "notes": str(payload.get("notes") or "").strip(),
+            "batchId": batch_id,
+            "statusHistory": [{"status": status, "timestamp": now_iso}],
         }
         return self.repository.insert(record)
 
-    def update(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        record_id = payload.get("id")
-        existing = self.repository.get_by_id(record_id or "")
+    def update(self, payload: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        if not payload or not isinstance(payload, dict):
+            raise ValueError("Payload pembaruan distribusi tidak boleh kosong.")
+
+        record_id = str(payload.get("id") or "").strip()
+        if not record_id:
+            raise ValueError("ID distribusi wajib diisi.")
+
+        existing = self.repository.get_by_id(record_id)
         if not existing:
             raise LookupError("Data distribusi tidak ditemukan.")
 
-        new_status = payload.get("status")
-        if new_status and new_status != existing["status"]:
-            if new_status not in self.VALID_STATUSES:
-                raise ValueError("Status distribusi tidak valid.")
-            if existing["status"] == "Diterima":
-                raise ValueError("Distribusi yang sudah diterima tidak dapat diubah statusnya.")
-            if existing["status"] == "Siap Kirim" and new_status == "Diterima":
-                raise ValueError("Status harus melalui 'Dalam Perjalanan' sebelum 'Diterima'.")
+        changes: Dict[str, Any] = {}
 
-            history = list(existing.get("statusHistory", []))
-            history.append({"status": new_status, "timestamp": datetime.now().isoformat(timespec="seconds")})
-            payload["statusHistory"] = history
+        if "date" in payload:
+            date_str = str(payload.get("date") or "").strip()
+            try:
+                datetime.strptime(date_str, "%Y-%m-%d")
+            except ValueError as exc:
+                raise ValueError("Format tanggal tidak valid (gunakan YYYY-MM-DD).") from exc
+            changes["date"] = date_str
+
+        if "routeCode" in payload:
+            route_code = str(payload.get("routeCode") or "").strip()
+            if not route_code:
+                raise ValueError("Kode rute wajib diisi.")
+            changes["routeCode"] = route_code
+
+        target_date = changes.get("date", existing.get("date"))
+        target_route = changes.get("routeCode", existing.get("routeCode"))
+        if "date" in changes or "routeCode" in changes:
+            for row in self.repository.list({"date": target_date}):
+                if (
+                    str(row.get("id")) != record_id
+                    and row.get("date") == target_date
+                    and str(row.get("routeCode") or "").strip().upper()
+                    == str(target_route or "").strip().upper()
+                ):
+                    raise ValueError(
+                        f"Kode rute '{target_route}' pada tanggal {target_date} sudah digunakan."
+                    )
+
+        if "destinationName" in payload:
+            dest_name = str(payload.get("destinationName") or "").strip()
+            if not dest_name:
+                raise ValueError("Tujuan distribusi wajib diisi.")
+            changes["destinationName"] = dest_name
+
+        for text_field in (
+            "destinationType",
+            "address",
+            "driverName",
+            "departureTime",
+            "etaTime",
+            "notes",
+        ):
+            if text_field in payload:
+                changes[text_field] = str(payload.get(text_field) or "").strip()
 
         if "dispatchedPortions" in payload:
-            if int(payload["dispatchedPortions"]) <= 0:
+            if existing.get("status") == "Diterima":
+                raise ValueError(
+                    "Jumlah porsi dikirim tidak dapat diubah setelah status 'Diterima'."
+                )
+            portions = self._parse_strict_int(
+                payload["dispatchedPortions"],
+                "Jumlah porsi dikirim harus berupa angka bulat.",
+            )
+            if portions <= 0:
                 raise ValueError("Jumlah porsi tidak boleh negatif atau nol.")
+            existing_received = int(existing.get("receivedPortions") or 0)
+            if portions < existing_received:
+                raise ValueError(
+                    f"Porsi dikirim ({portions}) tidak boleh kurang dari porsi diterima ({existing_received})."
+                )
+            changes["dispatchedPortions"] = portions
 
-        return self.repository.update(record_id, payload)
+        if "batchId" in payload or "productionId" in payload:
+            batch_id = payload.get("batchId") if "batchId" in payload else payload.get("productionId")
+            if batch_id and not self.repository.get_production_batch(str(batch_id)):
+                raise LookupError("Batch produksi tidak ditemukan.")
+            changes["batchId"] = batch_id or None
 
-    def confirm_receipt(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        record_id = payload.get("id")
-        existing = self.repository.get_by_id(record_id or "")
+        new_status = payload.get("status")
+        if new_status and new_status != existing.get("status"):
+            if new_status not in VALID_DISTRIBUTION_STATUSES:
+                raise ValueError("Status distribusi tidak valid.")
+            if existing.get("status") == "Diterima":
+                raise ValueError(
+                    "Distribusi yang sudah diterima tidak dapat diubah statusnya."
+                )
+            if new_status == "Diterima":
+                raise ValueError(
+                    "Status harus melalui 'Dalam Perjalanan' dan konfirmasi serah terima sebelum 'Diterima'."
+                )
+            history = list(existing.get("statusHistory") or [])
+            history.append(
+                {
+                    "status": new_status,
+                    "timestamp": datetime.now().isoformat(timespec="seconds"),
+                }
+            )
+            changes["status"] = new_status
+            changes["statusHistory"] = history
+
+        if not changes:
+            return existing
+
+        return self.repository.update(record_id, changes)
+
+    def confirm_receipt(self, payload: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        if not payload or not isinstance(payload, dict):
+            raise ValueError("Payload konfirmasi penerimaan tidak boleh kosong.")
+
+        record_id = str(payload.get("id") or "").strip()
+        if not record_id:
+            raise ValueError("ID distribusi wajib diisi.")
+
+        existing = self.repository.get_by_id(record_id)
         if not existing:
             raise LookupError("Data distribusi tidak ditemukan.")
 
-        if existing["status"] != "Dalam Perjalanan":
-            raise ValueError("Konfirmasi penerimaan hanya dapat dilakukan saat status 'Dalam Perjalanan'.")
+        if existing.get("status") != "Dalam Perjalanan":
+            raise ValueError(
+                "Konfirmasi penerimaan hanya dapat dilakukan saat status 'Dalam Perjalanan'. "
+                "Berangkatkan armada terlebih dahulu."
+            )
 
-        received_portions = int(payload.get("receivedPortions", -1))
+        received_portions = self._parse_strict_int(
+            payload.get("receivedPortions"),
+            "Jumlah porsi diterima harus berupa bilangan bulat.",
+        )
+
+        dispatched = int(existing.get("dispatchedPortions") or 0)
         if received_portions < 0:
             raise ValueError("Jumlah porsi diterima tidak boleh negatif.")
+        if received_portions > dispatched:
+            raise ValueError(
+                f"Jumlah porsi diterima ({received_portions}) tidak boleh melebihi porsi dikirim ({dispatched})."
+            )
 
-        receiver_name = (payload.get("receiverName") or "").strip()
+        receiver_name = str(payload.get("receiverName") or "").strip()
         if not receiver_name:
             raise ValueError("Nama penerima wajib diisi.")
 
-        received_time = (payload.get("receivedTime") or "").strip()
+        received_time = str(payload.get("receivedTime") or "").strip()
         if not received_time:
             raise ValueError("Waktu serah terima wajib diisi.")
 
-        discrepancy = received_portions - int(existing["dispatchedPortions"])
-        history = list(existing.get("statusHistory", []))
-        history.append({"status": "Diterima", "timestamp": datetime.now().isoformat(timespec="seconds")})
+        discrepancy = received_portions - dispatched
+        history = list(existing.get("statusHistory") or [])
+        history.append(
+            {
+                "status": "Diterima",
+                "timestamp": datetime.now().isoformat(timespec="seconds"),
+            }
+        )
 
-        notes = payload.get("notes") or existing.get("notes") or ""
+        notes = str(payload.get("notes") or existing.get("notes") or "").strip()
         if discrepancy != 0:
-            notes = f"{notes} [Selisih Porsi: {discrepancy:+d}]".strip()
+            marker = f"[Selisih Porsi: {discrepancy:+d}]"
+            if marker not in notes:
+                notes = f"{notes} {marker}".strip()
 
         changes = {
             "receivedPortions": received_portions,

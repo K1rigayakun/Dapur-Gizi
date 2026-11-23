@@ -204,3 +204,18 @@ def test_update_parameters_creates_when_absent():
     )
     assert created["configLabel"] == "Baru"
     assert len(repo.rows("budget_parameter_history")) == 1
+
+
+def test_get_summary_includes_monthly_utilization_and_warning_flags(service):
+    low_usage = service.get_summary()["summary"]
+    assert low_usage["monthlyUtilizationPct"] == 1.7
+    assert low_usage["monthlyWarningTriggered"] is False
+    assert low_usage["monthlyCeilingExceeded"] is False
+    assert low_usage["avgTotalUnitCost"] == 12_100
+
+    # Lower ceiling below total expenditure (19_260_000) to trigger both warning and ceiling exceeded flags.
+    service.update_parameters({"monthlyAllocationCeiling": 1_000_000}, actor="user-kepala")
+    over_ceiling = service.get_summary()["summary"]
+    assert over_ceiling["monthlyWarningTriggered"] is True
+    assert over_ceiling["monthlyCeilingExceeded"] is True
+    assert over_ceiling["monthlyUtilizationPct"] > 100.0

@@ -50,7 +50,9 @@ def _profile_to_user(profile: dict[str, Any], auth_user: Any) -> AuthUser:
     """Petakan baris ``app_users`` + objek Supabase Auth ke :class:`AuthUser`."""
     status = str(profile.get("status") or "Aktif")
     if status != "Aktif":
-        raise PermissionError("Akun pengguna ini berstatus Nonaktif. Hubungi Kepala SPPG.")
+        raise PermissionError(
+            f"Akun pengguna ini berstatus {status}. Hubungi Kepala SPPG."
+        )
     role = normalize_role(profile.get("role"))
     return AuthUser(
         id=str(profile.get("id") or _attr(auth_user, "id")),
@@ -69,10 +71,55 @@ class SupabaseAuthProvider:
     def __init__(
         self,
         client: Any,
-        profile_loader: Callable[[str], dict[str, Any] | None],
+        profile_loader: Callable[..., dict[str, Any] | None],
+        clear_token_cb: Callable[[], None] | None = None,
     ) -> None:
         self._client = client
         self._profile_loader = profile_loader
+        self._clear_token_cb = clear_token_cb
+
+    def _revoke_local_auth(self) -> None:
+        self.sign_out()
+        if self._clear_token_cb is not None:
+            try:
+                self._clear_token_cb()
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Gagal membersihkan token lokal: %s", type(exc).__name__)
+
+    def _build_auth_result(self, response: Any) -> AuthResult:
+        auth_user = _attr(response, "user")
+        if auth_user is None:
+            raise PermissionError("Email atau kata sandi tidak sesuai.")
+
+        session = _attr(response, "session")
+        access_token = _attr(session, "access_token")
+
+        try:
+            try:
+                profile = self._profile_loader(str(_attr(auth_user, "id")), access_token)
+            except TypeError:
+                profile = self._profile_loader(str(_attr(auth_user, "id")))
+
+            if not profile:
+                raise PermissionError(
+                    "Akun ini belum memiliki profil SPPG. Hubungi Kepala SPPG."
+                )
+
+            user = _profile_to_user(profile, auth_user)
+        except Exception:
+            self._revoke_local_auth()
+            raise
+
+        expires_raw = _attr(session, "expires_at")
+        expires_at = None
+        if isinstance(expires_raw, (int, float)) and expires_raw > 0:
+            expires_at = datetime.fromtimestamp(expires_raw, tz=timezone.utc)
+        return AuthResult(
+            user=user,
+            access_token=access_token,
+            refresh_token=_attr(session, "refresh_token"),
+            expires_at=expires_at,
+        )
 
     def sign_in(self, email: str, password: str) -> AuthResult:
         try:
@@ -83,35 +130,19 @@ class SupabaseAuthProvider:
             log.warning("Login Supabase gagal: %s", type(exc).__name__)
             raise PermissionError("Email atau kata sandi tidak sesuai.") from exc
 
-        auth_user = _attr(response, "user")
-        if auth_user is None:
-            raise PermissionError("Email atau kata sandi tidak sesuai.")
+        return self._build_auth_result(response)
 
-        session = _attr(response, "session")
-        access_token = _attr(session, "access_token")
-
+    def refresh_session(self, refresh_token: str) -> AuthResult:
         try:
-            profile = self._profile_loader(str(_attr(auth_user, "id")), access_token)
-        except TypeError:
-            profile = self._profile_loader(str(_attr(auth_user, "id")))
-
-        if not profile:
-            self.sign_out()
+            response = self._client.auth.refresh_session(refresh_token)
+        except Exception as exc:
+            log.warning("Pembaruan token Supabase gagal: %s", type(exc).__name__)
+            self._revoke_local_auth()
             raise PermissionError(
-                "Akun ini belum memiliki profil SPPG. Hubungi Kepala SPPG."
-            )
+                "Sesi autentikasi telah kedaluwarsa. Silakan masuk kembali."
+            ) from exc
 
-        user = _profile_to_user(profile, auth_user)
-        expires_raw = _attr(session, "expires_at")
-        expires_at = None
-        if isinstance(expires_raw, (int, float)) and expires_raw > 0:
-            expires_at = datetime.fromtimestamp(expires_raw, tz=timezone.utc)
-        return AuthResult(
-            user=user,
-            access_token=_attr(session, "access_token"),
-            refresh_token=_attr(session, "refresh_token"),
-            expires_at=expires_at,
-        )
+        return self._build_auth_result(response)
 
     def sign_out(self) -> None:
         try:
@@ -180,9 +211,15 @@ class InMemoryAuthProvider:
         data = self._users.get(email.lower())
         if data is None or data.get("password") != password:
             raise PermissionError("Email atau kata sandi tidak sesuai.")
-        if str(data.get("status") or "Aktif") != "Aktif":
-            raise PermissionError("Akun pengguna ini berstatus Nonaktif. Hubungi Kepala SPPG.")
+        status = str(data.get("status") or "Aktif")
+        if status != "Aktif":
+            raise PermissionError(
+                f"Akun pengguna ini berstatus {status}. Hubungi Kepala SPPG."
+            )
         return self._build(email)
+
+    def refresh_session(self, refresh_token: str) -> AuthResult:  # noqa: ARG002
+        raise PermissionError("Refresh token tidak tersedia pada penyedia pengujian.")
 
     def sign_out(self) -> None:
         return None

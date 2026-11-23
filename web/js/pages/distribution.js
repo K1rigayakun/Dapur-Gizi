@@ -10,16 +10,40 @@
 
 import { renderIcon } from '../components/icon.js';
 import { callApi } from '../services/api.js';
+import { store } from '../state.js';
+import { canPerformAction } from '../utils/permissions.js';
 import { openModal } from '../components/modal.js';
 import { showToast } from '../components/toast.js';
 import { extractFormData } from '../components/form.js';
 import { formatNumber, escapeHtml } from '../utils/format.js';
 import { animatePageEnter, bindGlassCards, bindInteractiveButtons } from '../utils/motion.js';
 
+const distFilter = {
+  date: 'ALL',
+  status: 'ALL',
+  search: ''
+};
+
 export async function renderDistributionPage(containerEl) {
   if (!containerEl) return;
-  const res = await callApi('distributions_list', { date: 'ALL' });
-  const items = res.success ? res.data.items : [];
+  const userRole = store.state.session?.user?.role || '';
+  const canConfirm = canPerformAction(userRole, 'canConfirmDistribution', store.state.roleMatrix);
+
+  const res = await callApi('distributions_list', {
+    date: distFilter.date || 'ALL',
+    status: distFilter.status || 'ALL'
+  });
+  if (!res.success) {
+    containerEl.innerHTML = `<div class="dg-state-box"><p class="text-danger">${escapeHtml(res.error)}</p></div>`;
+    return;
+  }
+  const rawItems = res.data.items || [];
+  const q = distFilter.search.trim().toLowerCase();
+  const items = q
+    ? rawItems.filter((d) =>
+        `${d.routeCode} ${d.destinationName} ${d.driverName} ${d.receiverName}`.toLowerCase().includes(q)
+      )
+    : rawItems;
 
   const totalDispatched = items.reduce((s, d) => s + Number(d.dispatchedPortions || 0), 0);
   const totalReceived = items.reduce((s, d) => s + Number(d.receivedPortions || 0), 0);
@@ -39,10 +63,16 @@ export async function renderDistributionPage(containerEl) {
         </p>
       </div>
       <div class="page-header__actions">
-        <button type="button" class="btn btn-primary btn-liquid btn-magnetic" id="dist-create-btn">
-          ${renderIcon('plus', { size: 16 })}
-          <span>Jadwalkan Pengiriman Baru</span>
-        </button>
+        ${
+          canConfirm
+            ? `
+          <button type="button" class="btn btn-primary btn-liquid btn-magnetic" id="dist-create-btn">
+            ${renderIcon('plus', { size: 16 })}
+            <span>Jadwalkan Pengiriman Baru</span>
+          </button>
+        `
+            : ''
+        }
       </div>
     </div>
 
@@ -94,7 +124,28 @@ export async function renderDistributionPage(containerEl) {
         </div>
       </div>
 
-      <div class="dg-table-wrapper">
+      <div class="dg-table-toolbar">
+        <div class="dg-table-filters">
+          <input type="search" id="dist-search-input" class="form-input" style="width:220px;" placeholder="Cari rute atau sekolah..." value="${escapeHtml(distFilter.search)}" />
+          <input type="date" id="dist-date-filter" class="form-input" style="width:160px;" value="${distFilter.date === 'ALL' ? '' : escapeHtml(distFilter.date)}" aria-label="Filter Tanggal Distribusi" />
+          <select id="dist-status-filter" class="form-select" style="width:180px;" aria-label="Filter Status Pengiriman">
+            <option value="ALL" ${distFilter.status === 'ALL' ? 'selected' : ''}>Semua Status</option>
+            <option value="Siap Kirim" ${distFilter.status === 'Siap Kirim' ? 'selected' : ''}>Siap Kirim</option>
+            <option value="Dalam Perjalanan" ${distFilter.status === 'Dalam Perjalanan' ? 'selected' : ''}>Dalam Perjalanan</option>
+            <option value="Diterima" ${distFilter.status === 'Diterima' ? 'selected' : ''}>Diterima</option>
+          </select>
+          <button type="button" class="btn btn-secondary btn-sm" id="dist-filter-reset">Semua Tanggal</button>
+        </div>
+      </div>
+
+      ${
+        items.length === 0
+          ? `<div class="dg-state-box">
+              <div style="color:var(--text-muted);">${renderIcon('truck', { size: 32 })}</div>
+              <strong>Tidak Ada Rute Distribusi yang Cocok</strong>
+              <p style="font-size:12.5px;color:var(--text-secondary);">Ubah filter tanggal/status atau jadwalkan pengiriman baru.</p>
+            </div>`
+          : `<div class="dg-table-wrapper">
         <table class="dg-table">
           <thead>
             <tr>
@@ -117,6 +168,8 @@ export async function renderDistributionPage(containerEl) {
                     ? 'badge-success'
                     : d.status === 'Dalam Perjalanan'
                     ? 'badge-info'
+                    : d.status === 'Gagal'
+                    ? 'badge-danger'
                     : 'badge-warning';
                 const hasDiff = d.status === 'Diterima' && Number(d.receivedPortions) !== Number(d.dispatchedPortions);
                 return `
@@ -141,13 +194,13 @@ export async function renderDistributionPage(containerEl) {
                     </td>
                     <td><span class="badge ${badgeClass}">${escapeHtml(d.status)}</span></td>
                     <td style="max-width:210px;">
-                      <div style="font-weight:600;font-size:12px;">${escapeHtml(d.receiverName)}</div>
+                      <div style="font-weight:600;font-size:12px;">${escapeHtml(d.receiverName || '-')}</div>
                       <div style="font-size:11.5px;color:var(--text-secondary);">${escapeHtml(d.notes)}</div>
                     </td>
                     <td class="text-right">
                       <div style="display:inline-flex;gap:6px;">
                         ${
-                          d.status === 'Siap Kirim'
+                          canConfirm && d.status === 'Siap Kirim'
                             ? `
                           <button type="button" class="btn btn-secondary btn-sm dist-dispatch-btn" data-id="${escapeHtml(d.id)}" title="Berangkatkan Armada">
                             ${renderIcon('send', { size: 14 })} Kirim
@@ -156,7 +209,7 @@ export async function renderDistributionPage(containerEl) {
                             : ''
                         }
                         ${
-                          d.status !== 'Diterima'
+                          canConfirm && d.status === 'Dalam Perjalanan'
                             ? `
                           <button type="button" class="btn btn-primary btn-sm dist-confirm-btn" data-id="${escapeHtml(d.id)}" title="Konfirmasi Diterima">
                             ${renderIcon('check-circle', { size: 14 })} Terima
@@ -164,9 +217,15 @@ export async function renderDistributionPage(containerEl) {
                         `
                             : ''
                         }
-                        <button type="button" class="btn btn-secondary btn-sm dist-edit-btn" data-id="${escapeHtml(d.id)}" title="Ubah Rute">
-                          ${renderIcon('edit', { size: 14 })}
-                        </button>
+                        ${
+                          canConfirm
+                            ? `
+                          <button type="button" class="btn btn-secondary btn-sm dist-edit-btn" data-id="${escapeHtml(d.id)}" title="Ubah Rute">
+                            ${renderIcon('edit', { size: 14 })}
+                          </button>
+                        `
+                            : ''
+                        }
                       </div>
                     </td>
                   </tr>
@@ -175,7 +234,8 @@ export async function renderDistributionPage(containerEl) {
               .join('')}
           </tbody>
         </table>
-      </div>
+      </div>`
+      }
     </div>
   `;
 
@@ -183,15 +243,41 @@ export async function renderDistributionPage(containerEl) {
   bindGlassCards(containerEl);
   bindInteractiveButtons(containerEl);
 
+  // Filter controls
+  containerEl.querySelector('#dist-search-input')?.addEventListener('change', (e) => {
+    distFilter.search = e.target.value;
+    renderDistributionPage(containerEl);
+  });
+  containerEl.querySelector('#dist-date-filter')?.addEventListener('change', (e) => {
+    distFilter.date = e.target.value || 'ALL';
+    renderDistributionPage(containerEl);
+  });
+  containerEl.querySelector('#dist-status-filter')?.addEventListener('change', (e) => {
+    distFilter.status = e.target.value || 'ALL';
+    renderDistributionPage(containerEl);
+  });
+  containerEl.querySelector('#dist-filter-reset')?.addEventListener('click', () => {
+    distFilter.date = 'ALL';
+    distFilter.status = 'ALL';
+    distFilter.search = '';
+    renderDistributionPage(containerEl);
+  });
+
   // Dispatch button (Siap Kirim -> Dalam Perjalanan)
   containerEl.querySelectorAll('.dist-dispatch-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const id = btn.getAttribute('data-id');
+      const current = items.find((x) => x.id === id);
+      const nextNotes = current && current.notes && current.notes.trim()
+        ? current.notes
+        : 'Armada telah diberangkatkan dari Dapur Utama SPPG.';
+      btn.disabled = true;
       const resUpd = await callApi('distributions_update', {
         id,
         status: 'Dalam Perjalanan',
-        notes: 'Armada telah diberangkatkan dari Dapur Utama SPPG.'
+        notes: nextNotes
       });
+      btn.disabled = false;
       if (resUpd.success) {
         showToast({
           title: 'Armada Diberangkatkan',
@@ -199,6 +285,8 @@ export async function renderDistributionPage(containerEl) {
           type: 'info'
         });
         renderDistributionPage(containerEl);
+      } else {
+        showToast({ title: 'Gagal Memberangkatkan Armada', message: resUpd.error, type: 'danger' });
       }
     });
   });
@@ -240,7 +328,7 @@ function openConfirmReceiptModal(item, triggerEl, onSuccess) {
         </div>
         <div class="form-group">
           <label class="form-label">Jumlah Porsi Diterima Aktual *</label>
-          <input type="number" name="receivedPortions" class="form-input" value="${item.dispatchedPortions}" min="0" required />
+          <input type="number" name="receivedPortions" class="form-input" value="${item.dispatchedPortions}" min="0" max="${item.dispatchedPortions}" step="1" required />
         </div>
         <div class="form-group">
           <label class="form-label">Waktu Diterima *</label>
@@ -248,7 +336,7 @@ function openConfirmReceiptModal(item, triggerEl, onSuccess) {
         </div>
         <div class="form-group form-group--full">
           <label class="form-label">Nama & Jabatan Pejabat Penerima di Sekolah / Posyandu *</label>
-          <input type="text" name="receiverName" class="form-input" value="${escapeHtml(item.receiverName !== '-' ? item.receiverName : 'Koordinator UKS / Kepala Sekolah')}" required />
+          <input type="text" name="receiverName" class="form-input" value="${escapeHtml(item.receiverName && item.receiverName !== '-' ? item.receiverName : 'Koordinator UKS / Kepala Sekolah')}" required />
         </div>
         <div class="form-group form-group--full">
           <label class="form-label">Catatan Penerimaan / Keterangan Selisih</label>
@@ -266,15 +354,22 @@ function openConfirmReceiptModal(item, triggerEl, onSuccess) {
       const btn = dialog.querySelector('#dist-receipt-submit');
       const formEl = dialog.querySelector('#dist-receipt-form');
       btn.addEventListener('click', async () => {
+        if (!formEl.reportValidity()) return;
         const data = extractFormData(formEl);
+        const received = Number(data.receivedPortions);
+        if (data.receivedPortions === '' || !Number.isInteger(received) || received < 0) {
+          showToast({ title: 'Validasi Porsi', message: 'Jumlah porsi diterima harus berupa bilangan bulat valid.', type: 'warning' });
+          return;
+        }
         btn.disabled = true;
         const res = await callApi('distributions_confirm_receipt', {
           id: item.id,
-          receivedPortions: Number(data.receivedPortions),
+          receivedPortions: received,
           receivedTime: data.receivedTime,
           receiverName: data.receiverName,
           notes: data.notes
         });
+        btn.disabled = false;
         if (res.success) {
           showToast({
             title: 'Serah Terima Dikonfirmasi',
@@ -283,6 +378,8 @@ function openConfirmReceiptModal(item, triggerEl, onSuccess) {
           });
           close();
           if (typeof onSuccess === 'function') onSuccess();
+        } else {
+          showToast({ title: 'Konfirmasi Serah Terima Gagal', message: res.error, type: 'danger' });
         }
       });
     }
@@ -293,7 +390,7 @@ function openDeliveryFormModal(editingItem, triggerEl, onSuccess) {
   const isEdit = Boolean(editingItem);
   const d = editingItem || {
     routeCode: 'RUTE-C2',
-    date: '2026-11-12',
+    date: store.state.selectedOperationDate || '2026-11-12',
     destinationName: 'SDN 060815 Padang Bulan',
     destinationType: 'Sekolah Dasar',
     address: 'Jl. Jamin Ginting No. 45, Medan',
@@ -352,10 +449,10 @@ function openDeliveryFormModal(editingItem, triggerEl, onSuccess) {
         </div>
         <div class="form-group">
           <label class="form-label">Status Pengiriman</label>
-          <select name="status" class="form-select">
+          <select name="status" class="form-select" ${!isEdit || d.status === 'Diterima' ? 'disabled' : ''}>
             <option value="Siap Kirim" ${d.status === 'Siap Kirim' ? 'selected' : ''}>Siap Kirim</option>
-            <option value="Dalam Perjalanan" ${d.status === 'Dalam Perjalanan' ? 'selected' : ''}>Dalam Perjalanan</option>
-            <option value="Diterima" ${d.status === 'Diterima' ? 'selected' : ''}>Diterima</option>
+            ${isEdit ? `<option value="Dalam Perjalanan" ${d.status === 'Dalam Perjalanan' ? 'selected' : ''}>Dalam Perjalanan</option>` : ''}
+            ${isEdit && d.status === 'Diterima' ? `<option value="Diterima" selected>Diterima</option>` : ''}
           </select>
         </div>
         <div class="form-group form-group--full">
@@ -374,14 +471,28 @@ function openDeliveryFormModal(editingItem, triggerEl, onSuccess) {
       const btn = dialog.querySelector('#dist-save-btn');
       const formEl = dialog.querySelector('#dist-crud-form');
       btn.addEventListener('click', async () => {
+        if (!formEl.reportValidity()) return;
         const data = extractFormData(formEl);
-        if (!data.destinationName) return;
+        const portions = Number(data.dispatchedPortions);
+        if (!data.destinationName) {
+          showToast({ title: 'Data Belum Lengkap', message: 'Nama tujuan distribusi wajib diisi.', type: 'warning' });
+          return;
+        }
+        if (data.dispatchedPortions === '' || !Number.isInteger(portions) || portions <= 0) {
+          showToast({ title: 'Validasi Porsi', message: 'Jumlah porsi dikirim harus bilangan bulat lebih dari 0.', type: 'warning' });
+          return;
+        }
         btn.disabled = true;
         const fn = isEdit ? 'distributions_update' : 'distributions_create';
         const payload = isEdit
-          ? { ...data, id: editingItem.id, dispatchedPortions: Number(data.dispatchedPortions) }
-          : { ...data, dispatchedPortions: Number(data.dispatchedPortions) };
+          ? { ...data, id: editingItem.id, dispatchedPortions: portions }
+          : { ...data, status: 'Siap Kirim', dispatchedPortions: portions };
+        if (isEdit && d.status === 'Diterima') {
+          delete payload.dispatchedPortions;
+          delete payload.status;
+        }
         const res = await callApi(fn, payload);
+        btn.disabled = false;
         if (res.success) {
           showToast({
             title: isEdit ? 'Jadwal Distribusi Diperbarui' : 'Jadwal Distribusi Ditambahkan',
@@ -390,6 +501,8 @@ function openDeliveryFormModal(editingItem, triggerEl, onSuccess) {
           });
           close();
           if (typeof onSuccess === 'function') onSuccess();
+        } else {
+          showToast({ title: 'Gagal Menyimpan Jadwal', message: res.error, type: 'danger' });
         }
       });
     }

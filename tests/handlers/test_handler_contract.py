@@ -122,12 +122,20 @@ def test_session_is_not_trusted_from_payload(container):
     assert result["data"] is None
 
 
-def test_domain_service_pending_returns_honest_error(container):
+def test_domain_service_connected_returns_real_data(container):
     _login(container)
     result = _call("beneficiaries_list", {})
-    assert result["success"] is False
-    assert "belum tersedia" in result["error"]
-    assert result["data"] is None
+    assert result["success"] is True
+    assert result["data"]["totalCount"] == 3
+    assert result["data"]["activeCount"] == 2
+    assert result["error"] is None
+
+
+def test_unknown_domain_service_raises_unavailable_error(container):
+    from backend.core.errors import ServiceUnavailableError
+
+    with pytest.raises(ServiceUnavailableError):
+        container.services.get("layanan_tidak_dikenal")
 
 
 def test_handler_passes_payload_to_domain_service(container):
@@ -201,10 +209,9 @@ def test_hygiene_write_requires_sanitation_role(container):
     assert "izin" in denied["error"]
 
     _login(container, email="sanitasi@example.test")
-    allowed = _call("hygiene_save_checklist", {"itemId": "x", "checked": True})
-    # Lolos RBAC; service Visel belum tersedia pada branch ini.
-    assert allowed["success"] is False
-    assert "belum tersedia" in allowed["error"]
+    allowed = _call("hygiene_save_checklist", {"itemId": "HYG-02", "checked": True})
+    assert allowed["success"] is True
+    assert allowed["data"]["scorePercent"] == 100.0
 
 
 def test_settings_update_permission_per_section(container):
@@ -244,3 +251,30 @@ def test_users_change_password_handles_self_service(container):
     )
     assert result["success"] is True
     assert result["data"]["updated"] is True
+
+
+def test_nutrition_calculate_handler_works_end_to_end(container):
+    assert "nutrition_calculate" in eel._exposed_functions
+    unauth = _call(
+        "nutrition_calculate",
+        {"ingredients": [{"name": "Beras medium", "amountGr": 100}]},
+    )
+    assert unauth["success"] is False
+
+    _login(container, email="gizi@example.test")
+    calc = _call(
+        "nutrition_calculate",
+        {
+            "ingredients": [
+                {"name": "Beras medium", "amountGr": 100},
+                {"name": "Daging ayam", "amountGr": 100},
+            ],
+            "portions": 2,
+        },
+    )
+    assert calc["success"] is True
+    data = calc["data"]
+    assert data["isVerified"] is True
+    assert data["perPortion"]["caloriesKcal"] == 658.0
+    assert data["batchTotal"]["portions"] == 2
+    assert set(data["sources"][0]["codes"]) == {"TKPI-A001", "TKPI-B001"}

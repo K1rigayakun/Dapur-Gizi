@@ -27,7 +27,9 @@ def as_payload(payload: Any | None) -> dict[str, Any]:
 
 
 def require_session() -> Session:
-    return container().sessions.require()
+    c = container()
+    c.auth.ensure_fresh_session()
+    return c.sessions.require()
 
 
 def require_access(permission: str) -> Session:

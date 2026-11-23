@@ -91,7 +91,17 @@ export async function callApi(functionName, payload = {}, options = {}) {
         setTimeout(() => reject(new Error(`Batas waktu panggilan Eel (${timeoutMs}ms) terlampaui.`)), timeoutMs)
       );
       const rawResponse = await Promise.race([eelPromise, timeoutPromise]);
-      return validateApiResponse(rawResponse, functionName);
+      const validated = validateApiResponse(rawResponse, functionName);
+      if (
+        !validated.success &&
+        store.state.session &&
+        functionName !== 'auth_login' &&
+        functionName !== 'auth_get_session' &&
+        /sesi tidak aktif|telah berakhir|kedaluwarsa|kadaluarsa/i.test(validated.error || '')
+      ) {
+        store.triggerSessionExpired();
+      }
+      return validated;
     } catch (err) {
       return {
         success: false,

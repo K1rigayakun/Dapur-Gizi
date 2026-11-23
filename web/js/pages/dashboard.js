@@ -84,7 +84,7 @@ function buildProductionLineChartSvg(trend = []) {
         </linearGradient>
       </defs>
       ${gridLines.join('')}
-      <path d="${areaPath}" fill="url(#prod-area-grad)" />
+      ${trend.length > 1 ? `<path d="${areaPath}" fill="url(#prod-area-grad)" />` : ''}
       <path d="${plannedPath}" fill="none" stroke="#FF8A3D" stroke-width="2" stroke-dasharray="5 4" />
       <path class="anim-draw-path" d="${actualPath}" fill="none" stroke="#12805C" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
       ${dotsAndLabels.join('')}
@@ -148,9 +148,10 @@ export async function renderDashboardPage(containerEl, onNavigate) {
 
   // Fetch dynamic summary from API layer
   const res = await callApi('dashboard_get_summary', { date: store.state.selectedOperationDate });
+  if (store.state.currentRoute !== 'dashboard') return;
 
   // 2. Error State (either real API error or simulated error)
-  if (!res.success || simState === 'error') {
+  if (!res.success || !res.data || simState === 'error') {
     const errMsg = !res.success
       ? res.error
       : 'Simulasi kegagalan koneksi layanan data SPPG (`dashboard_get_summary`).';
@@ -236,17 +237,29 @@ export async function renderDashboardPage(containerEl, onNavigate) {
   const budget = d.budgetComposition;
   const distSummary = d.distributionSummary;
   const hygiene = d.hygieneStatus;
+  const expiringCerts = hygiene.expiringCertificates || [];
 
-  const foodPct = budget.totalSpent > 0 ? (budget.foodSpent / budget.totalSpent) * 100 : 72;
-  const opPct = budget.totalSpent > 0 ? (budget.operationalSpent / budget.totalSpent) * 100 : 16;
-  const incPct = budget.totalSpent > 0 ? (budget.incentiveAccrued / budget.totalSpent) * 100 : 12;
+  const resolvedUnitName = d.unitMeta?.sppgUnitName || d.unitMeta?.unitName || '';
+  if (resolvedUnitName) {
+    store.setUnitName(resolvedUnitName);
+  }
+
+  const foodPct = budget.totalSpent > 0 ? (budget.foodSpent / budget.totalSpent) * 100 : 0;
+  const opPct = budget.totalSpent > 0 ? (budget.operationalSpent / budget.totalSpent) * 100 : 0;
+  const incPct = budget.totalSpent > 0 ? (budget.incentiveAccrued / budget.totalSpent) * 100 : 0;
+  const hasSafetyWarning = simState === 'warning' || hygiene.warnings.length > 0 || expiringCerts.length > 0;
+  const primarySafetyMsg = hygiene.warnings[0]
+    ? `${hygiene.warnings[0].area}: ${hygiene.warnings[0].parameter}`
+    : expiringCerts[0]
+    ? `${expiringCerts[0].documentName || 'Sertifikat SLHS'} (${expiringCerts[0].status || 'Perlu Perhatian'}${expiringCerts[0].expiryDate ? ` — Berlaku s/d ${expiringCerts[0].expiryDate}` : ''})`
+    : 'Simulasi peringatan kepatuhan sanitasi aktif.';
 
   containerEl.innerHTML = `
     <div class="page-header">
       <div class="page-header__title-group">
         <span class="page-header__eyebrow">
           ${renderIcon('sparkles', { size: 14 })}
-          <span>${escapeHtml(d.unitMeta.sppgUnitName)} • ${escapeHtml(d.unitMeta.sppgCode)}</span>
+          <span>${escapeHtml(d.unitMeta.sppgUnitName || d.unitMeta.unitName || 'Unit SPPG')} • ${escapeHtml(d.unitMeta.sppgCode || d.unitMeta.unitCode || '-')}</span>
         </span>
         <h1 class="page-header__title">Ringkasan Operasional Harian SPPG</h1>
         <p class="page-header__subtitle">
@@ -263,7 +276,7 @@ export async function renderDashboardPage(containerEl, onNavigate) {
     </div>
 
     ${
-      simState === 'warning' || hygiene.warnings.length > 0
+      hasSafetyWarning
         ? `
       <div class="glass-panel anim-section mb-4" style="border-left:4px solid var(--color-warning);background:rgba(245,158,11,0.09);padding:14px 18px;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
@@ -271,14 +284,10 @@ export async function renderDashboardPage(containerEl, onNavigate) {
             <span style="color:var(--color-warning);">${renderIcon('alert-triangle', { size: 22 })}</span>
             <div>
               <div style="font-weight:800;font-size:13.5px;color:var(--text-primary);">
-                Perhatian Operasional & Kepatuhan Sanitasi (${hygiene.warnings.length} Item Menunggu Verifikasi)
+                Perhatian Operasional & Kepatuhan Sanitasi (${hygiene.warnings.length} Checklist • ${expiringCerts.length} Dokumen SLHS)
               </div>
               <div style="font-size:12.5px;color:var(--text-secondary);">
-                ${escapeHtml(
-                  hygiene.warnings[0]
-                    ? `${hygiene.warnings[0].area}: ${hygiene.warnings[0].parameter}`
-                    : 'Sertifikat Uji Air Bersih akan berakhir dalam 16 hari (28 Nov 2026).'
-                )}
+                ${escapeHtml(primarySafetyMsg)}
               </div>
             </div>
           </div>
@@ -332,7 +341,7 @@ export async function renderDashboardPage(containerEl, onNavigate) {
           <span class="badge ${kpis.isEffectiveServiceDay ? 'badge-success' : 'badge-neutral'}">
             ${kpis.isEffectiveServiceDay ? 'Hari Layanan Efektif' : 'Non-Efektif'}
           </span>
-          <span>Simulasi DEMO</span>
+          <span>${store.state.backendMode === 'DEMO' ? 'Simulasi DEMO' : 'Akrual Harian'}</span>
         </div>
       </div>
 
@@ -463,6 +472,8 @@ export async function renderDashboardPage(containerEl, onNavigate) {
                       ? 'badge-success'
                       : row.status === 'Dalam Perjalanan'
                       ? 'badge-info'
+                      : row.status === 'Gagal'
+                      ? 'badge-danger'
                       : 'badge-warning';
                   return `
                     <tr>
@@ -488,7 +499,7 @@ export async function renderDashboardPage(containerEl, onNavigate) {
               ${renderIcon('clock', { size: 18 })}
               <span>Progres Tahapan Operasional Dapur</span>
             </h2>
-            <p class="glass-panel__subtitle">Status tahapan BATCH-MDN04-1112 & Persetujuan</p>
+            <p class="glass-panel__subtitle">Status tahapan ${escapeHtml(kpis.todayBatchCode || 'Batch Hari Ini')} & Persetujuan</p>
           </div>
           <span class="badge badge-success">Skor Higienitas: ${hygiene.scorePct}%</span>
         </div>
@@ -550,6 +561,21 @@ export async function renderDashboardPage(containerEl, onNavigate) {
                 <div style="font-size:12px;color:var(--text-secondary);">${escapeHtml(w.parameter)}</div>
               </div>
               <button type="button" class="btn btn-secondary btn-sm btn-liquid" data-nav="food-safety">Verifikasi</button>
+            </div>
+          `
+            )
+            .join('')}
+
+          ${expiringCerts
+            .map(
+              (cert) => `
+            <div class="activity-item">
+              <span class="activity-item__dot" style="background:var(--color-danger);"></span>
+              <div style="flex:1;">
+                <div style="font-weight:700;font-size:13px;">Dokumen SLHS Perlu Perhatian: ${escapeHtml(cert.documentName || cert.certificateNumber)}</div>
+                <div style="font-size:12px;color:var(--text-secondary);">Status: ${escapeHtml(cert.status)}${cert.expiryDate ? ` • Berlaku s/d ${escapeHtml(cert.expiryDate)}` : ''}</div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm btn-liquid" data-nav="food-safety">Periksa SLHS</button>
             </div>
           `
             )

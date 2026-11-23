@@ -20,13 +20,8 @@ hiddenimports = (
     collect_submodules("eel")
     + collect_submodules("bottle")
     + collect_submodules("gevent")
+    + collect_submodules("backend")
     + [
-        "backend",
-        "backend.auth",
-        "backend.core",
-        "backend.database",
-        "backend.handlers",
-        "backend.services",
         "dotenv",
         "supabase",
     ]

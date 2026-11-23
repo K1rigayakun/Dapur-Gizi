@@ -20,7 +20,7 @@ stable
 security definer
 set search_path = public, pg_temp
 as $$
-    select role from public.app_users where id = auth.uid();
+    select role from public.app_users where id = auth.uid() and status = 'Aktif';
 $$;
 
 create or replace function public.has_app_role(allowed text[])
@@ -31,15 +31,32 @@ security definer
 set search_path = public, pg_temp
 as $$
     select coalesce(
-        (select role = any (allowed) from public.app_users where id = auth.uid()),
+        (
+            select role = any (allowed)
+            from public.app_users
+            where id = auth.uid() and status = 'Aktif'
+        ),
         false
     );
 $$;
 
+create or replace function public.record_last_login()
+returns void
+language sql
+security definer
+set search_path = public, pg_temp
+as $$
+    update public.app_users
+    set last_login = now()
+    where id = auth.uid() and status = 'Aktif';
+$$;
+
 revoke all on function public.current_app_role() from public, anon;
 revoke all on function public.has_app_role(text[]) from public, anon;
+revoke all on function public.record_last_login() from public, anon;
 grant execute on function public.current_app_role() to authenticated;
 grant execute on function public.has_app_role(text[]) to authenticated;
+grant execute on function public.record_last_login() to authenticated;
 
 -- ---------------------------------------------------------------------
 -- Izin dasar schema & tabel untuk PostgREST (baris tetap dikontrol oleh RLS)
@@ -88,8 +105,8 @@ create policy app_users_insert on public.app_users
 drop policy if exists app_users_update on public.app_users;
 create policy app_users_update on public.app_users
     for update to authenticated
-    using (id = auth.uid() or public.has_app_role(array['Kepala SPPG']))
-    with check (id = auth.uid() or public.has_app_role(array['Kepala SPPG']));
+    using (public.has_app_role(array['Kepala SPPG']))
+    with check (public.has_app_role(array['Kepala SPPG']));
 
 -- ---------------------------------------------------------------------
 -- app_settings

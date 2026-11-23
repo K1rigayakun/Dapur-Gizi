@@ -86,6 +86,9 @@ export function openModal(config = {}) {
     if (e.target === backdrop) closeModal();
   });
 
+  // Forms inside dialogs are submitted through explicit footer buttons; block native submit (page reload) on Enter.
+  backdrop.addEventListener('submit', (e) => e.preventDefault());
+
   backdrop.querySelectorAll('[data-modal-close]').forEach((btn) => {
     btn.addEventListener('click', () => closeModal());
   });

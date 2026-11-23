@@ -30,7 +30,8 @@ def _decimal(value: Any) -> Decimal:
     if value is None or isinstance(value, bool):
         return Decimal("0")
     try:
-        return Decimal(str(value))
+        result = Decimal(str(value))
+        return result if result.is_finite() else Decimal("0")
     except Exception:  # noqa: BLE001 - data numerik tidak valid dianggap nol
         return Decimal("0")
 
@@ -86,7 +87,6 @@ class DashboardService:
         productions = self._repository.select(
             "production_batches", order="production_date"
         )
-        beneficiaries = self._repository.select("beneficiaries")
         menus = self._repository.select("menus", order="order_index")
         distributions = self._repository.select(
             "distribution_routes", order="route_code"
@@ -101,10 +101,10 @@ class DashboardService:
         if today_prod is None and productions:
             today_prod = productions[-1]
 
-        active_count = sum(
-            1 for b in beneficiaries if str(b.get("status")) == "Aktif"
+        active_count = self._repository.count(
+            "beneficiaries", filters={"status": "Aktif"}
         )
-        total_registered = len(beneficiaries)
+        total_registered = self._repository.count("beneficiaries")
 
         actual = int(today_prod.get("actual_portions") or 0) if today_prod else 0
         planned = int(today_prod.get("planned_portions") or 0) if today_prod else 0
@@ -128,6 +128,14 @@ class DashboardService:
         today_distributions = [
             d for d in distributions if d.get("distribution_date") == requested_date
         ]
+        if not today_distributions and today_prod:
+            fallback_date = today_prod.get("production_date")
+            if fallback_date and fallback_date != requested_date:
+                today_distributions = [
+                    d
+                    for d in distributions
+                    if d.get("distribution_date") == fallback_date
+                ]
         total_dispatched = sum(
             int(d.get("dispatched_portions") or 0) for d in today_distributions
         )
@@ -152,7 +160,9 @@ class DashboardService:
             checklist = checklist_rows[0]
         items = (
             self._repository.select(
-                "hygiene_items", filters={"checklist_id": checklist["id"]}
+                "hygiene_items",
+                filters={"checklist_id": checklist["id"]},
+                order="item_code",
             )
             if checklist
             else []
@@ -161,7 +171,9 @@ class DashboardService:
         warnings = [item for item in items if not item.get("checked")]
 
         certificates = self._repository.select("slhs_certificates", order="expiry_date")
-        expiry_limit = date.today() + timedelta(days=CERTIFICATE_WARNING_DAYS)
+        expiry_limit = datetime.now(self._tz).date() + timedelta(
+            days=CERTIFICATE_WARNING_DAYS
+        )
         expiring = []
         for certificate in certificates:
             status = str(certificate.get("status") or "Aktif")
@@ -207,8 +219,13 @@ class DashboardService:
         monthly_ceiling = _decimal((parameters or {}).get("monthly_allocation_ceiling"))
         total_spent = food_spent + op_spent + incentive_accrued
 
+        unit_meta = settings_to_api(settings) | {"effectiveDate": requested_date}
+        if settings is not None:
+            unit_meta["sppgUnitName"] = settings.get("unit_name")
+            unit_meta["sppgCode"] = settings.get("unit_code")
+
         return {
-            "unitMeta": settings_to_api(settings) | {"effectiveDate": requested_date},
+            "unitMeta": unit_meta,
             "kpis": {
                 "totalPortionsToday": actual,
                 "plannedPortionsToday": planned,
@@ -221,6 +238,7 @@ class DashboardService:
                 "isEffectiveServiceDay": is_effective,
                 "operationalCostPerPortion": op_per_portion,
                 "costCeilingPerPortion": ceiling_per_portion,
+                "todayBatchCode": today_prod.get("batch_code") if today_prod else None,
             },
             "productionTrend": production_trend,
             "weeklyDistribution": [

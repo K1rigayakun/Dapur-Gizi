@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from backend.auth.provider import AuthProvider
-from backend.auth.session import SessionStore
+from backend.auth.session import Session, SessionStore
 from backend.core.logging_setup import get_logger
-from backend.database.repository import Repository
+from backend.database.repository import Repository, SupabaseRepository
 
 log = get_logger()
 
@@ -45,17 +45,21 @@ class AuthService:
             result.user,
             access_token=result.access_token,
             refresh_token=result.refresh_token,
-            expires_at=result.expires_at,
+            expires_at=None,
+            token_expires_at=result.expires_at,
             remembered=remember,
         )
 
         # Catat waktu login terakhir; kegagalan audit tidak boleh menggagalkan login.
         try:
-            self._repository.update_where(
-                "app_users",
-                {"id": result.user.id},
-                {"last_login": datetime.now(timezone.utc).isoformat()},
-            )
+            if isinstance(self._repository, SupabaseRepository):
+                self._repository.rpc("record_last_login")
+            else:
+                self._repository.update_where(
+                    "app_users",
+                    {"id": result.user.id},
+                    {"last_login": datetime.now(timezone.utc).isoformat()},
+                )
         except Exception as exc:  # noqa: BLE001 - audit bersifat best-effort
             log.warning("Gagal memperbarui last_login: %s", type(exc).__name__)
 
@@ -69,8 +73,35 @@ class AuthService:
         self._repository.set_access_token(None)
         return {"loggedOut": True}
 
-    def get_session(self) -> dict[str, Any] | None:
+    def ensure_fresh_session(self) -> Session | None:
         session = self._sessions.current()
+        if session is None:
+            return None
+        if (
+            session.token_expires_at is not None
+            and session.refresh_token
+            and hasattr(self._provider, "refresh_session")
+        ):
+            now = datetime.now(timezone.utc)
+            if now >= session.token_expires_at - timedelta(seconds=60):
+                try:
+                    refreshed = self._provider.refresh_session(session.refresh_token)
+                    self._sessions.refresh_tokens(
+                        refreshed.access_token,
+                        refreshed.refresh_token,
+                        token_expires_at=refreshed.expires_at,
+                    )
+                    self._repository.set_access_token(refreshed.access_token)
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("Pembaruan sesi otomatis gagal: %s", type(exc).__name__)
+                    if now >= session.token_expires_at:
+                        self._sessions.clear()
+                        self._repository.set_access_token(None)
+                        return None
+        return self._sessions.current()
+
+    def get_session(self) -> dict[str, Any] | None:
+        session = self.ensure_fresh_session()
         return session.to_api() if session else None
 
     def reset_password(self, payload: dict[str, Any]) -> dict[str, Any]:

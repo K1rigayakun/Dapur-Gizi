@@ -61,7 +61,7 @@ export function downloadCsvFile(filename, headers, rows) {
   const bom = '\uFEFF';
   const escapeCell = (cell) => {
     const s = cell === null || cell === undefined ? '' : String(cell);
-    if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+    if (/[",\r\n]/.test(s)) {
       return `"${s.replace(/"/g, '""')}"`;
     }
     return s;

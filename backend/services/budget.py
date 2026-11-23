@@ -130,9 +130,9 @@ class BudgetService:
             )
         return _param_to_api(row)
 
-    def update_parameters(
-        self, payload: dict[str, Any], actor: str | None = None
-    ) -> dict[str, Any]:
+    def validate_parameters_payload(
+        self, payload: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]:
         if not isinstance(payload, Mapping):
             raise ValueError("Payload parameter anggaran tidak valid.")
 
@@ -167,8 +167,8 @@ class BudgetService:
                 raise ValueError(f"'{api_key}' wajib diisi.")
             # Simpan rupiah sebagai bilangan bulat agar tidak ada kehilangan
             # presisi JSON float saat menulis ke kolom NUMERIC.
-            cleaned[PARAM_FIELDS[api_key]] = int(
-                _non_negative(merged[api_key], api_key).quantize(ONE)
+            cleaned[PARAM_FIELDS[api_key]] = _rupiah(
+                _non_negative(merged[api_key], api_key)
             )
 
         ceiling = Decimal(str(cleaned["monthly_allocation_ceiling"]))
@@ -205,6 +205,12 @@ class BudgetService:
 
         cleaned["is_demo_config"] = bool(merged.get("isDemoConfig", True))
         cleaned["is_active"] = True
+        return cleaned, current_row
+
+    def update_parameters(
+        self, payload: dict[str, Any], actor: str | None = None
+    ) -> dict[str, Any]:
+        cleaned, current_row = self.validate_parameters_payload(payload)
         if actor:
             cleaned["updated_by"] = actor
 
@@ -300,6 +306,17 @@ class BudgetService:
             if total_actual
             else 0
         )
+        avg_total_unit = (
+            _rupiah((food_expenditure + operational_expenditure) / Decimal(total_actual))
+            if total_actual
+            else 0
+        )
+        warning_threshold = Decimal(str(parameters.get("warningThresholdPercent") or 90))
+        utilization_pct = (
+            round(float((total_expenditure / monthly_ceiling) * Decimal("100")), 1)
+            if monthly_ceiling > 0
+            else 0.0
+        )
 
         return {
             "parameters": parameters,
@@ -313,9 +330,17 @@ class BudgetService:
                 "totalExpenditure": _rupiah(total_expenditure),
                 "avgFoodCostPerPortion": avg_food,
                 "avgOpCostPerPortion": avg_op,
-                "avgTotalUnitCost": avg_food + avg_op,
+                "avgTotalUnitCost": avg_total_unit,
                 "remainingMonthlyBudget": _rupiah(
                     max(Decimal("0"), monthly_ceiling - total_expenditure)
+                ),
+                "monthlyUtilizationPct": utilization_pct,
+                "monthlyWarningTriggered": (
+                    Decimal(str(utilization_pct)) >= warning_threshold
+                    and monthly_ceiling > 0
+                ),
+                "monthlyCeilingExceeded": (
+                    total_expenditure > monthly_ceiling and monthly_ceiling > 0
                 ),
             },
             "history": history,

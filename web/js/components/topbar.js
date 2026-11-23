@@ -12,10 +12,91 @@
 
 import { renderIcon } from './icon.js';
 import { store } from '../state.js';
-import { ROLES } from '../utils/permissions.js';
+import { ROLES, canPerformAction } from '../utils/permissions.js';
 import { formatDateID, escapeHtml } from '../utils/format.js';
 import { callApi } from '../services/api.js';
 import { showToast } from './toast.js';
+import { openModal } from './modal.js';
+import { extractFormData } from './form.js';
+
+let notifOutsideListenerBound = false;
+
+function formatOperationDateLong(isoDate) {
+  if (!isoDate) return '-';
+  if (typeof isoDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(isoDate)) {
+    const d = new Date(`${isoDate}T00:00:00`);
+    if (!Number.isNaN(d.getTime())) {
+      const weekday = d.toLocaleDateString('id-ID', { weekday: 'long' });
+      return `${weekday}, ${formatDateID(isoDate)}`;
+    }
+  }
+  return formatDateID(isoDate);
+}
+
+function openSelfProfilePasswordModal(user, triggerEl, onNavigate) {
+  openModal({
+    title: 'Profil Akun & Keamanan',
+    triggerEl,
+    bodyHtml: `
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div style="padding:12px 14px;border-radius:10px;background:var(--bg-surface-muted);font-size:13px;">
+          <div style="font-weight:800;font-size:15px;">${escapeHtml(user.name)}</div>
+          <div style="color:var(--text-secondary);margin-top:2px;">${escapeHtml(user.email || '-')} • <strong>${escapeHtml(user.role)}</strong></div>
+        </div>
+        <form id="self-change-pass-form" class="form-grid">
+          <div class="form-group form-group--full">
+            <label class="form-label">Kata Sandi Saat Ini *</label>
+            <input type="password" name="currentPassword" class="form-input" placeholder="Masukkan kata sandi saat ini" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Kata Sandi Baru (Min. 6 Karakter) *</label>
+            <input type="password" name="newPassword" class="form-input" placeholder="Masukkan sandi baru" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Konfirmasi Kata Sandi Baru *</label>
+            <input type="password" name="confirmPassword" class="form-input" placeholder="Ulangi sandi baru" required />
+          </div>
+        </form>
+      </div>
+    `,
+    footerHtml: `
+      <button type="button" class="btn btn-secondary btn-liquid" data-modal-close>Tutup</button>
+      <button type="button" class="btn btn-primary btn-liquid btn-magnetic" id="self-submit-pass-btn">Simpan Kata Sandi</button>
+    `,
+    onMount(dialog, close) {
+      const btn = dialog.querySelector('#self-submit-pass-btn');
+      const formEl = dialog.querySelector('#self-change-pass-form');
+      btn.addEventListener('click', async () => {
+        const data = extractFormData(formEl);
+        if (!data.currentPassword) {
+          showToast({ title: 'Validasi Sandi', message: 'Kata sandi saat ini wajib diisi.', type: 'warning' });
+          return;
+        }
+        if (!data.newPassword || data.newPassword.length < 6) {
+          showToast({ title: 'Validasi Sandi', message: 'Kata sandi baru minimal 6 karakter.', type: 'warning' });
+          return;
+        }
+        if (data.newPassword === data.currentPassword) {
+          showToast({ title: 'Validasi Sandi', message: 'Kata sandi baru harus berbeda dari kata sandi saat ini.', type: 'warning' });
+          return;
+        }
+        if (data.newPassword !== data.confirmPassword) {
+          showToast({ title: 'Validasi Sandi', message: 'Konfirmasi kata sandi tidak cocok.', type: 'danger' });
+          return;
+        }
+        btn.disabled = true;
+        const r = await callApi('users_change_password', data);
+        btn.disabled = false;
+        if (r.success) {
+          showToast({ title: 'Kata Sandi Diperbarui', message: r.data.message, type: 'success' });
+          close();
+        } else {
+          showToast({ title: 'Gagal Mengubah Sandi', message: r.error, type: 'danger' });
+        }
+      });
+    }
+  });
+}
 
 export function renderTopbar(containerEl, onNavigate) {
   if (!containerEl) return;
@@ -76,26 +157,32 @@ export function renderTopbar(containerEl, onNavigate) {
       <!-- Operational Date Pill -->
       <div class="dg-topbar__date" title="Tanggal Operasional Aktif SPPG">
         ${renderIcon('calendar', { size: 15 })}
-        <span>Kamis, ${formatDateID(selectedOperationDate)}</span>
+        <span>${escapeHtml(formatOperationDateLong(selectedOperationDate))}</span>
       </div>
 
-      <!-- Quick Role Switcher for University Evaluation / RBAC Testing -->
-      <div style="display:flex;align-items:center;gap:6px;">
-        <select
-          id="topbar-role-switcher"
-          class="form-select"
-          style="height:36px;padding:0 10px;font-size:12px;font-weight:700;border-radius:999px;width:auto;"
-          aria-label="Simulasi Peran Pengguna (RBAC)"
-          title="Uji visibilitas modul berdasarkan Peran Pengguna (RBAC)"
-        >
-          ${Object.values(ROLES)
-            .map(
-              (r) =>
-                `<option value="${escapeHtml(r)}" ${user.role === r ? 'selected' : ''}>Peran: ${escapeHtml(r)}</option>`
-            )
-            .join('')}
-        </select>
-      </div>
+      <!-- Quick Role Switcher (Demo Mode Only; hidden in Production to enforce real server RBAC) -->
+      ${
+        isDemo
+          ? `
+        <div style="display:flex;align-items:center;gap:6px;">
+          <select
+            id="topbar-role-switcher"
+            class="form-select"
+            style="height:36px;padding:0 10px;font-size:12px;font-weight:700;border-radius:999px;width:auto;"
+            aria-label="Simulasi Peran Pengguna (RBAC)"
+            title="Uji visibilitas modul berdasarkan Peran Pengguna (RBAC)"
+          >
+            ${Object.values(ROLES)
+              .map(
+                (r) =>
+                  `<option value="${escapeHtml(r)}" ${user.role === r ? 'selected' : ''}>Peran: ${escapeHtml(r)}</option>`
+              )
+              .join('')}
+          </select>
+        </div>
+      `
+          : ''
+      }
 
       <!-- Notification Dropdown Trigger -->
       <button
@@ -210,7 +297,11 @@ export function renderTopbar(containerEl, onNavigate) {
   const profileBtn = containerEl.querySelector('#topbar-profile-btn');
   if (profileBtn) {
     profileBtn.addEventListener('click', () => {
-      onNavigate('users');
+      if (canPerformAction(user.role, 'canManageUsers', store.state.roleMatrix)) {
+        onNavigate('users');
+      } else {
+        openSelfProfilePasswordModal(user, profileBtn, onNavigate);
+      }
     });
   }
 
@@ -225,7 +316,10 @@ export function renderTopbar(containerEl, onNavigate) {
         return;
       }
       const res = await callApi('notifications_list');
-      if (!res.success) return;
+      if (!res.success) {
+        showToast({ title: 'Gagal Memuat Notifikasi', message: res.error, type: 'danger' });
+        return;
+      }
       const items = res.data.items || [];
       dropdownMount.innerHTML = `
         <div class="notif-dropdown" role="dialog" aria-label="Notifikasi Terbaru">
@@ -270,6 +364,8 @@ export function renderTopbar(containerEl, onNavigate) {
           if (updated.success) {
             store.setUnreadCount(updated.data.unreadCount);
             dropdownMount.innerHTML = '';
+          } else {
+            showToast({ title: 'Gagal Menandai Notifikasi', message: updated.error, type: 'danger' });
           }
         });
       }
@@ -289,6 +385,8 @@ export function renderTopbar(containerEl, onNavigate) {
           const updated = await callApi('notifications_mark_read', { id });
           if (updated.success) {
             store.setUnreadCount(updated.data.unreadCount);
+          } else {
+            showToast({ title: 'Gagal Memperbarui Notifikasi', message: updated.error, type: 'danger' });
           }
           dropdownMount.innerHTML = '';
           onNavigate(route);
@@ -296,14 +394,15 @@ export function renderTopbar(containerEl, onNavigate) {
       });
     });
 
-    document.addEventListener(
-      'click',
-      (evt) => {
-        if (dropdownMount && !dropdownMount.contains(evt.target) && evt.target !== notifBtn) {
-          dropdownMount.innerHTML = '';
+    if (!notifOutsideListenerBound) {
+      notifOutsideListenerBound = true;
+      document.addEventListener('click', (evt) => {
+        const mountEl = document.getElementById('topbar-notif-dropdown-mount');
+        const btnEl = document.getElementById('topbar-notif-btn');
+        if (mountEl && mountEl.innerHTML.trim() !== '' && !mountEl.contains(evt.target) && (!btnEl || !btnEl.contains(evt.target))) {
+          mountEl.innerHTML = '';
         }
-      },
-      { once: true }
-    );
+      });
+    }
   }
 }

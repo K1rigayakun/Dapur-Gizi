@@ -28,8 +28,9 @@ export const NAV_ITEMS = [
 
 export function renderSidebar(containerEl, onNavigate) {
   if (!containerEl) return;
-  const { currentRoute, sidebarCollapsed, session, unreadNotificationCount, roleMatrix } = store.state;
-  const userRole = session && session.user ? session.user.role : 'Kepala SPPG';
+  const { currentRoute, sidebarCollapsed, session, unreadNotificationCount, roleMatrix, unitName, backendMode } = store.state;
+  const userRole = session && session.user ? session.user.role : '';
+  const unitLabel = unitName || (session && session.user && session.user.unit) || (backendMode === 'DEMO' ? 'SPPG Medan Baru 04' : 'Unit SPPG Aktif');
 
   const visibleItems = NAV_ITEMS.filter((item) => canAccessModule(userRole, item.id, roleMatrix));
 
@@ -92,10 +93,10 @@ export function renderSidebar(containerEl, onNavigate) {
       <div class="dg-sidebar__unit-card">
         <div style="font-weight:700;color:var(--text-primary);display:flex;align-items:center;gap:6px;">
           <span class="status-dot-live"></span>
-          <span>SPPG Medan Baru 04</span>
+          <span>${escapeHtml(unitLabel)}</span>
         </div>
         <div style="color:var(--text-secondary);font-size:11px;margin-top:2px;">
-          Peran Aktif: <strong>${escapeHtml(userRole)}</strong>
+          Peran Aktif: <strong>${escapeHtml(userRole || '-')}</strong>
         </div>
       </div>
       <button type="button" class="dg-sidebar__link" id="sidebar-logout-btn" title="Keluar dari Sesi">

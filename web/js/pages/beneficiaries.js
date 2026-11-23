@@ -7,6 +7,7 @@
 import { renderIcon } from '../components/icon.js';
 import { callApi } from '../services/api.js';
 import { store } from '../state.js';
+import { canPerformAction } from '../utils/permissions.js';
 import { paginateArray, renderPaginationHtml } from '../components/table.js';
 import { openModal, openConfirmDialog } from '../components/modal.js';
 import { showToast } from '../components/toast.js';
@@ -29,29 +30,36 @@ const viewState = {
   pageSize: 6
 };
 
-export async function renderBeneficiariesPage(containerEl) {
+let searchDebounceTimer = null;
+
+export async function renderBeneficiariesPage(containerEl, opts = {}) {
   if (!containerEl) return;
   if (store.state.globalSearchQuery) {
     viewState.search = store.state.globalSearchQuery;
     store.state.globalSearchQuery = '';
   }
 
-  const allRes = await callApi('beneficiaries_list', {});
-  const allItems = allRes.success ? allRes.data.items : [];
+  const userRole = store.state.session?.user?.role || '';
+  const canManage = canPerformAction(userRole, 'canManageBeneficiaries', store.state.roleMatrix);
 
-  const filteredRes = await callApi('beneficiaries_list', {
-    search: viewState.search,
-    category: viewState.category,
-    status: viewState.status,
-    sortBy: viewState.sortBy,
-    sortDir: viewState.sortDir
-  });
+  const [allRes, filteredRes] = await Promise.all([
+    callApi('beneficiaries_list', {}),
+    callApi('beneficiaries_list', {
+      search: viewState.search,
+      category: viewState.category,
+      status: viewState.status,
+      sortBy: viewState.sortBy,
+      sortDir: viewState.sortDir
+    })
+  ]);
 
-  if (!filteredRes.success) {
-    containerEl.innerHTML = `<div class="dg-state-box"><p class="text-danger">${escapeHtml(filteredRes.error)}</p></div>`;
+  if (!filteredRes.success || !allRes.success) {
+    const errMsg = !filteredRes.success ? filteredRes.error : allRes.error;
+    containerEl.innerHTML = `<div class="dg-state-box"><p class="text-danger">${escapeHtml(errMsg)}</p></div>`;
     return;
   }
 
+  const allItems = allRes.data.items || [];
   const items = filteredRes.data.items || [];
   const pageData = paginateArray(items, viewState.page, viewState.pageSize);
   viewState.page = pageData.currentPage;
@@ -72,18 +80,30 @@ export async function renderBeneficiariesPage(containerEl) {
         </p>
       </div>
       <div class="page-header__actions">
-        <button type="button" class="btn btn-secondary btn-liquid" id="bnf-import-csv-btn">
-          ${renderIcon('upload', { size: 16 })}
-          <span>Impor & Validasi CSV</span>
-        </button>
+        ${
+          canManage
+            ? `
+          <button type="button" class="btn btn-secondary btn-liquid" id="bnf-import-csv-btn">
+            ${renderIcon('upload', { size: 16 })}
+            <span>Impor & Validasi CSV</span>
+          </button>
+        `
+            : ''
+        }
         <button type="button" class="btn btn-secondary btn-liquid" id="bnf-export-csv-btn">
           ${renderIcon('download', { size: 16 })}
           <span>Ekspor CSV</span>
         </button>
-        <button type="button" class="btn btn-primary btn-liquid btn-magnetic" id="bnf-add-btn">
-          ${renderIcon('plus', { size: 16 })}
-          <span>Tambah Penerima Manfaat</span>
-        </button>
+        ${
+          canManage
+            ? `
+          <button type="button" class="btn btn-primary btn-liquid btn-magnetic" id="bnf-add-btn">
+            ${renderIcon('plus', { size: 16 })}
+            <span>Tambah Penerima Manfaat</span>
+          </button>
+        `
+            : ''
+        }
       </div>
     </div>
 
@@ -202,12 +222,18 @@ export async function renderBeneficiariesPage(containerEl) {
                       <button type="button" class="btn btn-secondary btn-sm bnf-view-btn" data-id="${escapeHtml(b.id)}" title="Lihat Detail">
                         ${renderIcon('eye', { size: 14 })}
                       </button>
-                      <button type="button" class="btn btn-secondary btn-sm bnf-edit-btn" data-id="${escapeHtml(b.id)}" title="Ubah Data">
-                        ${renderIcon('edit', { size: 14 })}
-                      </button>
-                      <button type="button" class="btn btn-danger btn-sm bnf-del-btn" data-id="${escapeHtml(b.id)}" title="Hapus Data">
-                        ${renderIcon('trash', { size: 14 })}
-                      </button>
+                      ${
+                        canManage
+                          ? `
+                        <button type="button" class="btn btn-secondary btn-sm bnf-edit-btn" data-id="${escapeHtml(b.id)}" title="Ubah Data">
+                          ${renderIcon('edit', { size: 14 })}
+                        </button>
+                        <button type="button" class="btn btn-danger btn-sm bnf-del-btn" data-id="${escapeHtml(b.id)}" title="Hapus Data">
+                          ${renderIcon('trash', { size: 14 })}
+                        </button>
+                      `
+                          : ''
+                      }
                     </div>
                   </td>
                 </tr>
@@ -229,10 +255,22 @@ export async function renderBeneficiariesPage(containerEl) {
   // Filter & Search Event Listeners
   const searchEl = containerEl.querySelector('#bnf-search-input');
   if (searchEl) {
+    if (opts.restoreSearchFocus) {
+      searchEl.focus();
+      const pos = typeof opts.cursorPos === 'number' ? opts.cursorPos : searchEl.value.length;
+      try {
+        searchEl.setSelectionRange(pos, pos);
+      } catch (_) {}
+    }
     searchEl.addEventListener('input', (e) => {
-      viewState.search = e.target.value;
+      const nextVal = e.target.value;
+      const cursorPos = e.target.selectionStart;
+      viewState.search = nextVal;
       viewState.page = 1;
-      renderBeneficiariesPage(containerEl);
+      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(() => {
+        renderBeneficiariesPage(containerEl, { restoreSearchFocus: true, cursorPos });
+      }, 260);
     });
   }
 
@@ -357,6 +395,8 @@ export async function renderBeneficiariesPage(containerEl) {
               type: 'warning'
             });
             renderBeneficiariesPage(containerEl);
+          } else {
+            showToast({ title: 'Gagal Menghapus Data', message: delRes.error, type: 'danger' });
           }
         }
       });
@@ -543,14 +583,14 @@ function openCsvImportModal(existingItems, triggerEl, onSuccess) {
 
         resultBox.innerHTML = `
           <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:10px;">
-            <div style="padding:10px;border-radius:8px;background:rgba(34,197,94,0.14);color:#15803D;font-weight:700;font-size:12.5px;">
-              ✓ Baris Valid Siap Impor: ${report.validRows.length}
+            <div style="padding:10px;border-radius:8px;background:rgba(34,197,94,0.14);color:#15803D;font-weight:700;font-size:12.5px;display:flex;align-items:center;gap:6px;">
+              ${renderIcon('check-circle', { size: 15 })} Baris Valid Siap Impor: ${report.validRows.length}
             </div>
-            <div style="padding:10px;border-radius:8px;background:rgba(245,158,11,0.16);color:#B45309;font-weight:700;font-size:12.5px;">
-              ⚠ Duplikat Terdeteksi: ${report.duplicateRows.length}
+            <div style="padding:10px;border-radius:8px;background:rgba(245,158,11,0.16);color:#B45309;font-weight:700;font-size:12.5px;display:flex;align-items:center;gap:6px;">
+              ${renderIcon('alert-triangle', { size: 15 })} Duplikat Terdeteksi: ${report.duplicateRows.length}
             </div>
-            <div style="padding:10px;border-radius:8px;background:rgba(239,68,68,0.14);color:#B91C1C;font-weight:700;font-size:12.5px;">
-              ✕ Format Tidak Valid: ${report.invalidRows.length}
+            <div style="padding:10px;border-radius:8px;background:rgba(239,68,68,0.14);color:#B91C1C;font-weight:700;font-size:12.5px;display:flex;align-items:center;gap:6px;">
+              ${renderIcon('x', { size: 15 })} Format Tidak Valid: ${report.invalidRows.length}
             </div>
           </div>
           ${
@@ -577,6 +617,7 @@ function openCsvImportModal(existingItems, triggerEl, onSuccess) {
         if (!validatedBatch.length) return;
         commitBtn.disabled = true;
         const res = await callApi('beneficiaries_import', { records: validatedBatch });
+        commitBtn.disabled = false;
         if (res.success) {
           showToast({
             title: 'Impor CSV Selesai',
@@ -585,6 +626,8 @@ function openCsvImportModal(existingItems, triggerEl, onSuccess) {
           });
           close();
           if (typeof onSuccess === 'function') onSuccess();
+        } else {
+          showToast({ title: 'Gagal Mengimpor CSV', message: res.error, type: 'danger' });
         }
       });
     }

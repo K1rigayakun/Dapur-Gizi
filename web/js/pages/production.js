@@ -11,6 +11,8 @@
 
 import { renderIcon } from '../components/icon.js';
 import { callApi } from '../services/api.js';
+import { store } from '../state.js';
+import { canPerformAction } from '../utils/permissions.js';
 import { openModal } from '../components/modal.js';
 import { showToast } from '../components/toast.js';
 import { extractFormData } from '../components/form.js';
@@ -21,11 +23,18 @@ let selectedBatchId = null;
 
 export async function renderProductionPage(containerEl) {
   if (!containerEl) return;
+  const userRole = store.state.session?.user?.role || '';
+  const canEdit = canPerformAction(userRole, 'canEditProduction', store.state.roleMatrix);
+
   const res = await callApi('production_list');
-  const items = res.success ? res.data.items : [];
+  if (!res.success) {
+    containerEl.innerHTML = `<div class="dg-state-box"><p class="text-danger">${escapeHtml(res.error)}</p></div>`;
+    return;
+  }
+  const items = res.data.items || [];
   const activeBatch =
     items.find((p) => p.id === selectedBatchId) ||
-    items.find((p) => p.date === '2026-11-12') ||
+    items.find((p) => p.date === store.state.selectedOperationDate) ||
     items[items.length - 1];
 
   if (activeBatch) selectedBatchId = activeBatch.id;
@@ -43,15 +52,21 @@ export async function renderProductionPage(containerEl) {
         </p>
       </div>
       <div class="page-header__actions">
-        <button type="button" class="btn btn-primary btn-liquid btn-magnetic" id="prod-add-btn">
-          ${renderIcon('plus', { size: 16 })}
-          <span>Catat Batch Produksi Baru</span>
-        </button>
+        ${
+          canEdit
+            ? `
+          <button type="button" class="btn btn-primary btn-liquid btn-magnetic" id="prod-add-btn">
+            ${renderIcon('plus', { size: 16 })}
+            <span>Catat Batch Produksi Baru</span>
+          </button>
+        `
+            : ''
+        }
       </div>
     </div>
 
     <!-- Production Calendar Strip -->
-    <div style="display:grid;grid-template-columns:repeat(${Math.min(6, items.length)},minmax(0,1fr));gap:12px;margin-bottom:20px;" class="anim-section">
+    <div style="display:grid;grid-template-columns:repeat(${Math.max(1, Math.min(6, items.length))},minmax(0,1fr));gap:12px;margin-bottom:20px;" class="anim-section">
       ${items
         .map((p) => {
           const isSelected = activeBatch && activeBatch.id === p.id;
@@ -66,7 +81,7 @@ export async function renderProductionPage(containerEl) {
             >
               <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:700;color:var(--text-secondary);">
                 <span>${escapeHtml(p.dayLabel)}, ${escapeHtml(p.date)}</span>
-                <span class="badge ${p.status === 'Selesai' ? 'badge-success' : 'badge-warning'}" style="font-size:10px;padding:2px 6px;">
+                <span class="badge ${p.status === 'Selesai' ? 'badge-success' : p.status === 'Dibatalkan' ? 'badge-danger' : 'badge-warning'}" style="font-size:10px;padding:2px 6px;">
                   ${escapeHtml(p.status)}
                 </span>
               </div>
@@ -74,7 +89,7 @@ export async function renderProductionPage(containerEl) {
                 ${formatNumber(p.actualPortions)} / ${formatNumber(p.plannedPortions)} <span style="font-size:11px;font-weight:600;">porsi</span>
               </div>
               <div style="font-size:11px;color:var(--color-primary);font-weight:600;margin-top:2px;">
-                ${p.isEffectiveServiceDay ? '✓ Hari Layanan Efektif' : 'Non-Efektif'}
+                ${p.isEffectiveServiceDay ? 'Hari Layanan Efektif' : 'Non-Efektif'}
               </div>
             </button>
           `;
@@ -98,9 +113,15 @@ export async function renderProductionPage(containerEl) {
               </p>
             </div>
           </div>
-          <button type="button" class="btn btn-secondary btn-sm btn-liquid prod-edit-btn" data-id="${escapeHtml(activeBatch.id)}">
-            Sesuaikan Porsi Aktual
-          </button>
+          ${
+            canEdit
+              ? `
+            <button type="button" class="btn btn-secondary btn-sm btn-liquid prod-edit-btn" data-id="${escapeHtml(activeBatch.id)}">
+              Sesuaikan Porsi Aktual
+            </button>
+          `
+              : ''
+          }
         </div>
       </div>
     `
@@ -120,11 +141,17 @@ export async function renderProductionPage(containerEl) {
               <p class="glass-panel__subtitle">Kepala Juru Masak: <strong>${escapeHtml(activeBatch.leadChef)}</strong> • Tanggal: ${formatDateID(activeBatch.date)}</p>
             </div>
             <div style="display:flex;gap:8px;">
-              <button type="button" class="btn btn-secondary btn-sm btn-liquid prod-edit-btn" data-id="${escapeHtml(activeBatch.id)}">
-                ${renderIcon('edit', { size: 14 })} Ubah Batch
-              </button>
               ${
-                activeBatch.status !== 'Selesai'
+                canEdit
+                  ? `
+                <button type="button" class="btn btn-secondary btn-sm btn-liquid prod-edit-btn" data-id="${escapeHtml(activeBatch.id)}">
+                  ${renderIcon('edit', { size: 14 })} Ubah Batch
+                </button>
+              `
+                  : ''
+              }
+              ${
+                canEdit && activeBatch.status !== 'Selesai' && activeBatch.status !== 'Dibatalkan'
                   ? `
                 <button type="button" class="btn btn-primary btn-sm btn-liquid" id="prod-mark-complete-btn" data-id="${escapeHtml(activeBatch.id)}">
                   ${renderIcon('check-circle', { size: 14 })} Tandai Selesai 100%
@@ -166,7 +193,7 @@ export async function renderProductionPage(containerEl) {
           <div class="glass-panel__header">
             <div>
               <h2 class="glass-panel__title">${renderIcon('clock', { size: 18 })} Linimasa Tahapan Produksi</h2>
-              <p class="glass-panel__subtitle">Klik tahapan untuk memperbarui status penyelesaian</p>
+              <p class="glass-panel__subtitle">${canEdit ? 'Klik tahapan untuk memperbarui status penyelesaian' : 'Status penyelesaian tahapan produksi (hanya baca)'}</p>
             </div>
           </div>
           <div class="timeline-steps">
@@ -174,10 +201,10 @@ export async function renderProductionPage(containerEl) {
               .map(
                 (step, idx) => `
               <div
-                class="timeline-step ${step.done ? 'timeline-step--done' : 'timeline-step--active'} prod-timeline-toggle"
+                class="timeline-step ${step.done ? 'timeline-step--done' : 'timeline-step--active'} ${canEdit ? 'prod-timeline-toggle' : ''}"
                 data-step-idx="${idx}"
-                style="cursor:pointer;"
-                title="Klik untuk mengubah status tahapan"
+                style="cursor:${canEdit ? 'pointer' : 'default'};"
+                title="${canEdit ? 'Klik untuk mengubah status tahapan' : 'Mode lihat saja'}"
               >
                 <div style="color:${step.done ? 'var(--color-success)' : 'var(--color-orange)'};margin-top:2px;">
                   ${renderIcon(step.done ? 'check-circle' : 'clock', { size: 17 })}
@@ -240,7 +267,7 @@ export async function renderProductionPage(containerEl) {
                       ${diff === 0 ? '0' : diff > 0 ? `+${diff}` : diff}
                     </td>
                     <td>
-                      <span class="badge ${p.status === 'Selesai' ? 'badge-success' : 'badge-info'}">
+                      <span class="badge ${p.status === 'Selesai' ? 'badge-success' : p.status === 'Dibatalkan' ? 'badge-danger' : 'badge-info'}">
                         ${escapeHtml(p.status)}
                       </span>
                     </td>
@@ -249,9 +276,15 @@ export async function renderProductionPage(containerEl) {
                         <button type="button" class="btn btn-secondary btn-sm prod-detail-btn" data-id="${escapeHtml(p.id)}">
                           ${renderIcon('eye', { size: 14 })}
                         </button>
-                        <button type="button" class="btn btn-secondary btn-sm prod-edit-btn" data-id="${escapeHtml(p.id)}">
-                          ${renderIcon('edit', { size: 14 })}
-                        </button>
+                        ${
+                          canEdit
+                            ? `
+                          <button type="button" class="btn btn-secondary btn-sm prod-edit-btn" data-id="${escapeHtml(p.id)}">
+                            ${renderIcon('edit', { size: 14 })}
+                          </button>
+                        `
+                            : ''
+                        }
                       </div>
                     </td>
                   </tr>
@@ -296,6 +329,8 @@ export async function renderProductionPage(containerEl) {
           duration: 2200
         });
         renderProductionPage(containerEl);
+      } else {
+        showToast({ title: 'Gagal Memperbarui Tahapan', message: resUpd.error, type: 'danger' });
       }
     });
   });
@@ -309,6 +344,7 @@ export async function renderProductionPage(containerEl) {
       status: 'Selesai',
       actualPortions: activeBatch.plannedPortions,
       qcPassedPortions: activeBatch.plannedPortions,
+      rejectedPortions: 0,
       timeline: completedTimeline
     });
     if (resUpd.success) {
@@ -318,6 +354,8 @@ export async function renderProductionPage(containerEl) {
         type: 'success'
       });
       renderProductionPage(containerEl);
+    } else {
+      showToast({ title: 'Gagal Menyelesaikan Batch', message: resUpd.error, type: 'danger' });
     }
   });
 
@@ -409,6 +447,7 @@ function openProductionModal(editingProd, triggerEl, onSuccess) {
             <option value="Terjadwal" ${p.status === 'Terjadwal' ? 'selected' : ''}>Terjadwal</option>
             <option value="Sedang Berjalan" ${p.status === 'Sedang Berjalan' ? 'selected' : ''}>Sedang Berjalan</option>
             <option value="Selesai" ${p.status === 'Selesai' ? 'selected' : ''}>Selesai</option>
+            <option value="Dibatalkan" ${p.status === 'Dibatalkan' ? 'selected' : ''}>Dibatalkan</option>
           </select>
         </div>
         <div class="form-group form-group--full">
@@ -454,11 +493,15 @@ function openProductionModal(editingProd, triggerEl, onSuccess) {
       const saveBtn = dialog.querySelector('#prod-save-submit');
       saveBtn.addEventListener('click', async () => {
         const raw = extractFormData(formEl);
+        const actualVal = Number(raw.actualPortions) || 0;
+        const existingRejected = isEdit ? Number(editingProd.rejectedPortions || 0) : 0;
+        const safeRejected = Math.min(existingRejected, actualVal);
         const payload = {
           ...raw,
           plannedPortions: Number(raw.plannedPortions) || 0,
-          actualPortions: Number(raw.actualPortions) || 0,
-          qcPassedPortions: Number(raw.actualPortions) || 0,
+          actualPortions: actualVal,
+          qcPassedPortions: Math.max(0, actualVal - safeRejected),
+          rejectedPortions: safeRejected,
           foodCostTotal: Number(raw.foodCostTotal) || 0,
           operationalCostTotal: Number(raw.operationalCostTotal) || 0
         };
@@ -475,6 +518,8 @@ function openProductionModal(editingProd, triggerEl, onSuccess) {
           });
           close();
           if (typeof onSuccess === 'function') onSuccess();
+        } else {
+          showToast({ title: 'Gagal Menyimpan Batch', message: res.error, type: 'danger' });
         }
       });
     }

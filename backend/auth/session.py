@@ -48,6 +48,7 @@ class Session:
     expires_at: datetime = field(
         default_factory=lambda: datetime.now(timezone.utc) + timedelta(hours=8)
     )
+    token_expires_at: datetime | None = None
     remembered: bool = False
 
     @property
@@ -78,6 +79,7 @@ class SessionStore:
         access_token: str | None = None,
         refresh_token: str | None = None,
         expires_at: datetime | None = None,
+        token_expires_at: datetime | None = None,
         remembered: bool = False,
     ) -> Session:
         ttl = self._remember_ttl if remembered else self._ttl
@@ -87,6 +89,7 @@ class SessionStore:
                 access_token=access_token,
                 refresh_token=refresh_token,
                 expires_at=expires_at or (datetime.now(timezone.utc) + ttl),
+                token_expires_at=token_expires_at,
                 remembered=remembered,
             )
             return self._session
@@ -112,8 +115,15 @@ class SessionStore:
         with self._lock:
             self._session = None
 
-    def refresh_tokens(self, access_token: str | None, refresh_token: str | None) -> None:
+    def refresh_tokens(
+        self,
+        access_token: str | None,
+        refresh_token: str | None,
+        token_expires_at: datetime | None = None,
+    ) -> None:
         with self._lock:
             if self._session is not None:
                 self._session.access_token = access_token
                 self._session.refresh_token = refresh_token
+                if token_expires_at is not None:
+                    self._session.token_expires_at = token_expires_at

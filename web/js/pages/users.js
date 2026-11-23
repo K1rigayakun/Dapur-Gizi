@@ -11,19 +11,28 @@
 import { renderIcon } from '../components/icon.js';
 import { callApi } from '../services/api.js';
 import { store } from '../state.js';
-import { ROLES } from '../utils/permissions.js';
+import { ROLES, canPerformAction } from '../utils/permissions.js';
+import { validateEmail } from '../utils/validation.js';
 import { openModal } from '../components/modal.js';
 import { showToast } from '../components/toast.js';
 import { extractFormData } from '../components/form.js';
-import { escapeHtml } from '../utils/format.js';
+import { escapeHtml, formatDateTimeID } from '../utils/format.js';
 import { animatePageEnter, bindInteractiveButtons } from '../utils/motion.js';
 
 export async function renderUsersPage(containerEl) {
   if (!containerEl) return;
+  const activeRole = store.state.session?.user?.role || '';
+  const canManage = canPerformAction(activeRole, 'canManageUsers', store.state.roleMatrix);
+
   const res = await callApi('users_list');
-  const users = res.success ? res.data.items : [];
-  const activeSessionUser = store.state.session?.user || users[0];
+  if (!res.success) {
+    containerEl.innerHTML = `<div class="dg-state-box"><p class="text-danger">${escapeHtml(res.error)}</p></div>`;
+    return;
+  }
+  const users = res.data.items || [];
+  const activeSessionUser = store.state.session?.user || users[0] || { id: '', name: 'Pengguna', email: '-', role: '-' };
   const roleMatrix = store.state.roleMatrix;
+  const isDemo = store.state.backendMode === 'DEMO';
 
   containerEl.innerHTML = `
     <div class="page-header">
@@ -39,10 +48,16 @@ export async function renderUsersPage(containerEl) {
           ${renderIcon('key', { size: 16 })}
           <span>Ubah Kata Sandi Saya</span>
         </button>
-        <button type="button" class="btn btn-primary btn-liquid btn-magnetic" id="usr-add-btn">
-          ${renderIcon('plus', { size: 16 })}
-          <span>Tambah Pengguna SPPG</span>
-        </button>
+        ${
+          canManage
+            ? `
+          <button type="button" class="btn btn-primary btn-liquid btn-magnetic" id="usr-add-btn">
+            ${renderIcon('plus', { size: 16 })}
+            <span>Tambah Pengguna SPPG</span>
+          </button>
+        `
+            : ''
+        }
       </div>
     </div>
 
@@ -122,9 +137,9 @@ export async function renderUsersPage(containerEl) {
                 <td class="font-bold">${escapeHtml(u.name)}</td>
                 <td>${escapeHtml(u.email)}</td>
                 <td><span class="badge badge-info">${escapeHtml(u.role)}</span></td>
-                <td>${escapeHtml(u.phone)}</td>
+                <td>${escapeHtml(u.phone || '-')}</td>
                 <td>
-                  <span class="badge ${u.status === 'Aktif' ? 'badge-success' : 'badge-neutral'}">
+                  <span class="badge ${u.status === 'Aktif' ? 'badge-success' : u.status === 'Menunggu Aktivasi' ? 'badge-warning' : 'badge-neutral'}">
                     ${escapeHtml(u.status)}
                   </span>
                 </td>
@@ -133,9 +148,15 @@ export async function renderUsersPage(containerEl) {
                     <button type="button" class="btn btn-secondary btn-sm usr-detail-btn" data-id="${escapeHtml(u.id)}" title="Detail Pengguna">
                       ${renderIcon('eye', { size: 14 })}
                     </button>
-                    <button type="button" class="btn btn-secondary btn-sm usr-edit-btn" data-id="${escapeHtml(u.id)}" title="Ubah Peran / Status">
-                      ${renderIcon('edit', { size: 14 })}
-                    </button>
+                    ${
+                      canManage
+                        ? `
+                      <button type="button" class="btn btn-secondary btn-sm usr-edit-btn" data-id="${escapeHtml(u.id)}" title="Ubah Peran / Status">
+                        ${renderIcon('edit', { size: 14 })}
+                      </button>
+                    `
+                        : ''
+                    }
                   </div>
                 </td>
               </tr>
@@ -184,10 +205,10 @@ export async function renderUsersPage(containerEl) {
               <p style="color:var(--text-secondary);">${escapeHtml(u.email)}</p>
             </div>
             <div class="glass-panel" style="padding:14px;">
-              <div><strong>Unit Penugasan:</strong> ${escapeHtml(u.unit)}</div>
-              <div style="margin-top:6px;"><strong>Nomor Kontak:</strong> ${escapeHtml(u.phone)}</div>
+              <div><strong>Unit Penugasan:</strong> ${escapeHtml(u.unit || '-')}</div>
+              <div style="margin-top:6px;"><strong>Nomor Kontak:</strong> ${escapeHtml(u.phone || '-')}</div>
               <div style="margin-top:6px;"><strong>Status Akun:</strong> ${escapeHtml(u.status)}</div>
-              <div style="margin-top:6px;"><strong>Aktivitas Masuk Terakhir:</strong> ${escapeHtml(u.lastLogin)}</div>
+              <div style="margin-top:6px;"><strong>Aktivitas Masuk Terakhir:</strong> ${u.lastLogin && u.lastLogin !== 'Belum pernah masuk' ? escapeHtml(formatDateTimeID(u.lastLogin)) : escapeHtml(u.lastLogin || '-')}</div>
             </div>
           </div>
         `,
@@ -207,7 +228,7 @@ export async function renderUsersPage(containerEl) {
           <form id="change-pass-form" class="form-grid">
             <div class="form-group form-group--full">
               <label class="form-label">Kata Sandi Saat Ini *</label>
-              <input type="password" name="currentPassword" class="form-input" value="demo123" required />
+              <input type="password" name="currentPassword" class="form-input" value="${isDemo ? 'demo123' : ''}" placeholder="Masukkan kata sandi saat ini" required />
             </div>
             <div class="form-group">
               <label class="form-label">Kata Sandi Baru (Min. 6 Karakter) *</label>
@@ -228,18 +249,30 @@ export async function renderUsersPage(containerEl) {
           const formEl = dialog.querySelector('#change-pass-form');
           btn.addEventListener('click', async () => {
             const data = extractFormData(formEl);
+            if (!data.currentPassword) {
+              showToast({ title: 'Validasi Sandi', message: 'Kata sandi saat ini wajib diisi.', type: 'warning' });
+              return;
+            }
             if (!data.newPassword || data.newPassword.length < 6) {
               showToast({ title: 'Validasi Sandi', message: 'Kata sandi baru minimal 6 karakter.', type: 'warning' });
+              return;
+            }
+            if (data.newPassword === data.currentPassword) {
+              showToast({ title: 'Validasi Sandi', message: 'Kata sandi baru harus berbeda dari kata sandi saat ini.', type: 'warning' });
               return;
             }
             if (data.newPassword !== data.confirmPassword) {
               showToast({ title: 'Validasi Sandi', message: 'Konfirmasi kata sandi tidak cocok.', type: 'danger' });
               return;
             }
+            btn.disabled = true;
             const r = await callApi('users_change_password', data);
+            btn.disabled = false;
             if (r.success) {
               showToast({ title: 'Kata Sandi Diperbarui', message: r.data.message, type: 'success' });
               close();
+            } else {
+              showToast({ title: 'Gagal Mengubah Sandi', message: r.error, type: 'danger' });
             }
           });
         }
@@ -250,11 +283,14 @@ export async function renderUsersPage(containerEl) {
 
 function openUserFormModal(editingUser, triggerEl, onSuccess) {
   const isEdit = Boolean(editingUser);
+  const activeSessionId = String(store.state.session?.user?.id || '');
+  const isSelf = isEdit && activeSessionId && String(editingUser.id) === activeSessionId;
   const u = editingUser || {
     name: '',
     email: '',
     role: 'Pengawas Gizi',
-    phone: '0812-6000-1122',
+    phone: '',
+    unit: store.state.unitName || store.state.session?.user?.unit || '',
     status: 'Aktif'
   };
 
@@ -262,18 +298,18 @@ function openUserFormModal(editingUser, triggerEl, onSuccess) {
     title: isEdit ? `Ubah Akun Pengguna • ${u.name}` : 'Tambah Pengguna Baru SPPG',
     triggerEl,
     bodyHtml: `
-      <form id="usr-crud-form" class="form-grid">
+      <form id="usr-crud-form" class="form-grid" novalidate>
         <div class="form-group">
           <label class="form-label">Nama Lengkap & Gelar *</label>
           <input type="text" name="name" class="form-input" value="${escapeHtml(u.name)}" placeholder="Contoh: Dr. Ratna Sari, M.KM" required />
         </div>
         <div class="form-group">
           <label class="form-label">Alamat Email Kedinasan *</label>
-          <input type="email" name="email" class="form-input" value="${escapeHtml(u.email)}" placeholder="ratna.sari@dapurgizi.id" required />
+          <input type="email" name="email" class="form-input" value="${escapeHtml(u.email)}" placeholder="ratna.sari@dapurgizi.id" ${isEdit ? 'readonly' : 'required'} />
         </div>
         <div class="form-group">
           <label class="form-label">Penugasan Peran (Role) *</label>
-          <select name="role" class="form-select">
+          <select name="role" class="form-select" ${isSelf ? 'disabled' : ''}>
             ${Object.values(ROLES)
               .map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${r}</option>`)
               .join('')}
@@ -281,15 +317,35 @@ function openUserFormModal(editingUser, triggerEl, onSuccess) {
         </div>
         <div class="form-group">
           <label class="form-label">Status Akun *</label>
-          <select name="status" class="form-select">
+          <select name="status" class="form-select" ${isSelf ? 'disabled' : ''}>
             <option value="Aktif" ${u.status === 'Aktif' ? 'selected' : ''}>Aktif</option>
+            <option value="Menunggu Aktivasi" ${u.status === 'Menunggu Aktivasi' ? 'selected' : ''}>Menunggu Aktivasi</option>
             <option value="Nonaktif" ${u.status === 'Nonaktif' ? 'selected' : ''}>Nonaktif</option>
           </select>
         </div>
-        <div class="form-group form-group--full">
-          <label class="form-label">Nomor Telepon / WhatsApp Operasional</label>
-          <input type="text" name="phone" class="form-input" value="${escapeHtml(u.phone)}" />
+        <div class="form-group">
+          <label class="form-label">Unit Penugasan / Kode Unit</label>
+          <input type="text" name="unit" class="form-input" value="${escapeHtml(u.unit || '')}" placeholder="Contoh: SPPG-MDN-04" />
         </div>
+        <div class="form-group">
+          <label class="form-label">Nomor Telepon / WhatsApp</label>
+          <input type="text" name="phone" class="form-input" value="${escapeHtml(u.phone || '')}" />
+        </div>
+        ${
+          !isEdit
+            ? `
+          <div class="form-group form-group--full">
+            <label class="form-label">Auth User ID (UUID Supabase Auth — Wajib pada Supabase Produksi)</label>
+            <input type="text" name="authUserId" class="form-input font-mono" value="" placeholder="Opsional pada Mode Demo; isi UUID user dari Supabase Auth Dashboard di Produksi" />
+          </div>
+        `
+            : ''
+        }
+        ${
+          isSelf
+            ? `<div class="form-group form-group--full" style="font-size:12px;color:var(--text-secondary);">Anda sedang menyunting akun sendiri; perubahan peran atau penonaktifan diri dinonaktifkan untuk mencegah terkunci.</div>`
+            : ''
+        }
       </form>
     `,
     footerHtml: `
@@ -303,21 +359,37 @@ function openUserFormModal(editingUser, triggerEl, onSuccess) {
       const formEl = dialog.querySelector('#usr-crud-form');
       btn.addEventListener('click', async () => {
         const data = extractFormData(formEl);
-        if (!data.name || !data.email) {
+        if (!data.name || (!isEdit && !data.email)) {
           showToast({ title: 'Data Belum Lengkap', message: 'Nama dan email wajib diisi.', type: 'warning' });
           return;
         }
+        if (!isEdit && !validateEmail(data.email)) {
+          showToast({ title: 'Format Email Salah', message: 'Masukkan alamat email yang valid (contoh: nama@domain.id).', type: 'warning' });
+          return;
+        }
         const fn = isEdit ? 'users_update' : 'users_create';
-        const payload = isEdit ? { ...data, id: editingUser.id } : data;
+        const payload = isEdit
+          ? {
+              id: editingUser.id,
+              name: data.name,
+              phone: data.phone,
+              unit: data.unit,
+              ...(isSelf ? {} : { role: data.role, status: data.status })
+            }
+          : data;
+        btn.disabled = true;
         const r = await callApi(fn, payload);
+        btn.disabled = false;
         if (r.success) {
           showToast({
             title: isEdit ? 'Pengguna Diperbarui' : 'Pengguna Ditambahkan',
-            message: `${data.name} (${data.role}) berhasil disimpan.`,
+            message: `${payload.name} (${payload.role || u.role}) berhasil disimpan.`,
             type: 'success'
           });
           close();
           if (typeof onSuccess === 'function') onSuccess();
+        } else {
+          showToast({ title: 'Gagal Menyimpan Pengguna', message: r.error, type: 'danger' });
         }
       });
     }
