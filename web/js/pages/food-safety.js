@@ -364,7 +364,7 @@ export async function renderFoodSafetyPage(containerEl) {
             </div>
             <div class="form-group">
               <label class="form-label">Lokasi Kejadian *</label>
-              <input type="text" name="location" class="form-input" value="Ruang Penyimpanan Dingin SPPG" required />
+              <input type="text" name="location" class="form-input" placeholder="Contoh: Ruang Penyimpanan Dingin" required />
             </div>
             <div class="form-group">
               <label class="form-label">Tingkat Keparahan</label>
@@ -377,7 +377,7 @@ export async function renderFoodSafetyPage(containerEl) {
             </div>
             <div class="form-group form-group--full">
               <label class="form-label">Tindakan Korektif Langsung *</label>
-              <textarea name="actionTaken" class="form-textarea" required>Bahan pangan dipindahkan ke Chiller B-02 (suhu 2.8°C) dan teknisi pendingin dijadwalkan memeriksa thermostat.</textarea>
+              <textarea name="actionTaken" class="form-textarea" placeholder="Jelaskan tindakan korektif yang dilakukan..." required></textarea>
             </div>
           </form>
         `,
@@ -422,11 +422,11 @@ export async function renderFoodSafetyPage(containerEl) {
           <form id="waste-form" class="form-grid">
             <div class="form-group">
               <label class="form-label">Tanggal Pencatatan *</label>
-              <input type="date" name="date" class="form-input" value="${escapeHtml(store.state.selectedOperationDate || '2026-11-12')}" required />
+              <input type="date" name="date" class="form-input" value="${escapeHtml(store.state.selectedOperationDate || new Date().toISOString().slice(0, 10))}" required />
             </div>
             <div class="form-group">
               <label class="form-label">Berat Sisa Pangan (kg) *</label>
-              <input type="number" step="0.1" name="weightKg" class="form-input" value="12.5" required />
+              <input type="number" step="0.1" min="0.1" name="weightKg" class="form-input" placeholder="Contoh: 2.5" required />
             </div>
             <div class="form-group form-group--full">
               <label class="form-label">Kategori Sisa Pangan</label>
@@ -438,7 +438,7 @@ export async function renderFoodSafetyPage(containerEl) {
             </div>
             <div class="form-group form-group--full">
               <label class="form-label">Catatan Komposisi Sisa</label>
-              <textarea name="notes" class="form-textarea">Kulit semangka dan sedikit sisa sayur dari ompreng kembali.</textarea>
+              <textarea name="notes" class="form-textarea" placeholder="Catatan komposisi dan penanganan sisa pangan..."></textarea>
             </div>
           </form>
         `,

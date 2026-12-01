@@ -6,6 +6,11 @@ import re
 _PATTERNS = [
     # Token JWT (diawali eyJ)
     (re.compile(r"eyJ[\w-]+\.[\w-]+\.[\w-]+"), "[TOKEN]"),
+    # Supabase API keys (sb_secret_ / sb_publishable_ / sbp_)
+    (re.compile(r"\bsb_(?:secret|publishable)_[A-Za-z0-9_-]+"), "[SUPABASE-KEY]"),
+    (re.compile(r"\bsbp_[A-Za-z0-9]{20,}"), "[SUPABASE-TOKEN]"),
+    # Authorization Bearer headers
+    (re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._-]+"), r"\1[TOKEN]"),
     # password=..., token: ..., secret=..., api_key=...
     (
         re.compile(r"(?i)(password|passwd|token|apikey|api_key|secret)(\"?\s*[:=]\s*\"?)[^\s\",}]+"),

@@ -171,9 +171,15 @@ export async function renderDashboardPage(containerEl, onNavigate) {
           <button type="button" class="btn btn-primary btn-liquid" id="dash-retry-btn">
             ${renderIcon('refresh-cw', { size: 16 })} Coba Muat Ulang
           </button>
-          <button type="button" class="btn btn-secondary btn-liquid" id="dash-switch-demo-btn">
-            Gunakan Mode Demo
-          </button>
+          ${
+            !store.state.productionLocked
+              ? `
+            <button type="button" class="btn btn-secondary btn-liquid" id="dash-switch-demo-btn">
+              Gunakan Mode Demo
+            </button>
+          `
+              : ''
+          }
         </div>
       </div>
     `;

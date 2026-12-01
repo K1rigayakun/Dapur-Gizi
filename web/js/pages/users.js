@@ -335,8 +335,8 @@ function openUserFormModal(editingUser, triggerEl, onSuccess) {
           !isEdit
             ? `
           <div class="form-group form-group--full">
-            <label class="form-label">Auth User ID (UUID Supabase Auth — Wajib pada Supabase Produksi)</label>
-            <input type="text" name="authUserId" class="form-input font-mono" value="" placeholder="Opsional pada Mode Demo; isi UUID user dari Supabase Auth Dashboard di Produksi" />
+            <label class="form-label">ID Akun Pengguna (UUID Autentikasi)</label>
+            <input type="text" name="authUserId" class="form-input font-mono" value="" placeholder="Masukkan UUID akun pengguna terdaftar" />
           </div>
         `
             : ''

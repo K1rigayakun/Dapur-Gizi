@@ -72,6 +72,7 @@ export const store = {
     sidebarCollapsed: safeGetStorage(SIDEBAR_STORAGE_KEY, 'false') === 'true',
     // backendMode: 'DEMO' | 'PRODUCTION'
     backendMode: initialBackendMode,
+    productionLocked: false,
     eelConnected: false,
     currentRoute: 'dashboard',
     globalSearchQuery: '',
@@ -124,7 +125,24 @@ export const store = {
     this.setSidebarCollapsed(!this.state.sidebarCollapsed);
   },
 
+  setProductionLocked(locked) {
+    this.state.productionLocked = Boolean(locked);
+    if (this.state.productionLocked) {
+      this.state.backendMode = 'PRODUCTION';
+      this.state.selectedOperationDate = getTodayJakartaIso();
+      safeSetStorage(MODE_STORAGE_KEY, 'PRODUCTION');
+    }
+    this.notify('productionLocked');
+  },
+
   setBackendMode(mode) {
+    if (this.state.productionLocked) {
+      this.state.backendMode = 'PRODUCTION';
+      this.state.selectedOperationDate = getTodayJakartaIso();
+      safeSetStorage(MODE_STORAGE_KEY, 'PRODUCTION');
+      this.notify('backendMode');
+      return;
+    }
     const valid = mode === 'PRODUCTION' ? 'PRODUCTION' : 'DEMO';
     this.state.backendMode = valid;
     this.state.selectedOperationDate = valid === 'DEMO' ? '2026-11-12' : getTodayJakartaIso();
@@ -175,7 +193,14 @@ export const store = {
   },
 
   switchDemoRole(roleName) {
-    if (!this.state.session || !Object.values(ROLES).includes(roleName)) return;
+    if (
+      this.state.productionLocked ||
+      this.state.backendMode !== 'DEMO' ||
+      !this.state.session ||
+      !Object.values(ROLES).includes(roleName)
+    ) {
+      return;
+    }
     this.state.session = {
       ...this.state.session,
       user: {

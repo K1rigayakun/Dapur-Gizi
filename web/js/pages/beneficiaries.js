@@ -432,10 +432,10 @@ function openBeneficiaryFormModal(editingItem, existingItems, triggerEl, onSucce
     nik: '',
     name: '',
     category: 'Siswa SD',
-    institution: 'SDN 060812 Medan Baru',
-    gradeOrGroup: 'Kelas 4A',
+    institution: '',
+    gradeOrGroup: '',
     status: 'Aktif',
-    notes: 'Tidak ada alergi'
+    notes: ''
   };
 
   openModal({
@@ -519,13 +519,7 @@ function openBeneficiaryFormModal(editingItem, existingItems, triggerEl, onSucce
 }
 
 function openCsvImportModal(existingItems, triggerEl, onSuccess) {
-  const sampleCsv = [
-    'NIK,Nama,Kategori,Sekolah_Posyandu,Status,Catatan',
-    '1271042809160021,Zahra Putri Ramadhani,Siswa SD,SDN 060812 Medan Baru,Aktif,Tidak ada alergi',
-    '1271041502230022,Rafaizan Alfarizqi,Balita,Posyandu Anggrek Bulan II,Aktif,Bubur saring halus',
-    '1271042105160001,Aditya Pratama Putra,Siswa SD,SDN 060812 Medan Baru,Aktif,Duplikat NIK contoh',
-    'ABC123,Data Invalid Contoh,Kategori Salah,SDN Contoh,Aktif,-'
-  ].join('\n');
+  const sampleCsv = '';
 
   let validatedBatch = [];
 

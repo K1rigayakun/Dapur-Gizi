@@ -8,6 +8,7 @@ Tidak ada migrasi yang dijalankan otomatis oleh aplikasi.
 | 1 | `001_initial_schema.sql` | Tabel, constraint, index, trigger `updated_at` |
 | 2 | `002_rls_policies.sql` | Helper peran, RLS untuk seluruh tabel, policy, audit trigger |
 | 3 | `003_seed_demo.sql` | Seed data sintetis DEMO (opsional, dijaga guard) |
+| 4 | `004_security_hardening_and_tkpi.sql` | Hardening privilege/RLS, RPC `dashboard_beneficiary_counts()`, dan data referensi TKPI Kemenkes RI 2019 |
 
 ## Prasyarat
 

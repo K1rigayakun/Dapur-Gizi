@@ -111,9 +111,9 @@ export function renderTopbar(containerEl, onNavigate) {
   } = store.state;
 
   const user = (session && session.user) || {
-    name: 'Dr. Hendra Wijaya, M.Gz',
-    role: 'Kepala SPPG',
-    email: 'kepala@dapurgizi.id'
+    name: 'Pengguna SPPG',
+    role: '-',
+    email: '-'
   };
   const initials = user.name
     .split(' ')
@@ -143,17 +143,6 @@ export function renderTopbar(containerEl, onNavigate) {
     </div>
 
     <div class="dg-topbar__right">
-      <!-- Visible Demo Mode / Eel Bridge Status Indicator -->
-      <button
-        type="button"
-        id="topbar-mode-badge"
-        class="dg-mode-pill ${isDemo ? 'dg-mode-pill--demo' : 'dg-mode-pill--eel'}"
-        title="Klik untuk melihat konfigurasi jembatan Python Eel / Mode Demo"
-      >
-        ${renderIcon(isDemo ? 'database' : 'plug', { size: 14 })}
-        <span>${isDemo ? 'DEMO MODE (Simulasi Lokal)' : eelConnected ? 'EEL PYTHON CONNECTED' : 'PRODUCTION (Eel Offline)'}</span>
-      </button>
-
       <!-- Operational Date Pill -->
       <div class="dg-topbar__date" title="Tanggal Operasional Aktif SPPG">
         ${renderIcon('calendar', { size: 15 })}
@@ -254,14 +243,6 @@ export function renderTopbar(containerEl, onNavigate) {
           duration: 2400
         });
       }
-    });
-  }
-
-  // Mode pill click -> navigate to settings
-  const modeBtn = containerEl.querySelector('#topbar-mode-badge');
-  if (modeBtn) {
-    modeBtn.addEventListener('click', () => {
-      onNavigate('settings');
     });
   }
 

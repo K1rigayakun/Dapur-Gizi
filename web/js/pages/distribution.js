@@ -389,17 +389,17 @@ function openConfirmReceiptModal(item, triggerEl, onSuccess) {
 function openDeliveryFormModal(editingItem, triggerEl, onSuccess) {
   const isEdit = Boolean(editingItem);
   const d = editingItem || {
-    routeCode: 'RUTE-C2',
-    date: store.state.selectedOperationDate || '2026-11-12',
-    destinationName: 'SDN 060815 Padang Bulan',
+    routeCode: '',
+    date: store.state.selectedOperationDate || new Date().toISOString().slice(0, 10),
+    destinationName: '',
     destinationType: 'Sekolah Dasar',
-    address: 'Jl. Jamin Ginting No. 45, Medan',
-    driverName: 'Bambang Supriadi (BK 8832 MN)',
-    departureTime: '07:10 WIB',
-    etaTime: '07:40 WIB',
-    dispatchedPortions: 540,
+    address: '',
+    driverName: '',
+    departureTime: '',
+    etaTime: '',
+    dispatchedPortions: 0,
     status: 'Siap Kirim',
-    notes: 'Pengiriman reguler kloter pagi.'
+    notes: ''
   };
 
   openModal({
