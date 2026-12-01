@@ -154,33 +154,32 @@ Hak akses ditegakkan baik di sisi frontend (`web/js/utils/permissions.js`) maupu
 ## 🚀 Panduan Instalasi & Menjalankan Aplikasi
 
 > [!IMPORTANT]
-> **Di Mana File `.exe` & Mengapa Tidak Ada `.env`?**
+> **Di Mana File `.exe` & Cara Menjalankan Langsung**
 > - **Lokasi File `.exe`**:
->   - **Dari GitHub**: Berkas `.exe` tidak berada di daftar folder kode sumber (`dist/` dikecualikan oleh `.gitignore`), melainkan dapat diunduh langsung pada halaman **[GitHub Releases](https://github.com/K1rigayakun/Dapur-Gizi/releases)** (`DapurGizi.exe` atau `DapurGizi-v1.0.0-Release-win64.zip`).
->   - **Dari Paket Arsip Lengkap (`.zip`) / Build Lokal**: Berkas executable berada di dalam folder **`dist/DapurGizi.exe`**.
-> - **Catatan `.env` (Silakan Coba Langsung dari `.exe`)**:
->   - Berkas `.env` **sengaja tidak disertakan** di repositori maupun paket distribusi.
->   - Untuk langsung mencoba dan menguji aplikasi (terhubung ke database Supabase proyek yang sudah aktif), **silakan jalankan langsung `DapurGizi.exe`** tanpa perlu membuat file `.env` atau menginstal Python. Konfigurasi publik non-rahasia (`SUPABASE_URL` & publishable `SUPABASE_ANON_KEY`) sudah dibundel aman di dalam `.exe`.
->   - Menjalankan dari source code (`python main.py`) memerlukan pengisian `.env` sendiri dari `.env.example` menggunakan proyek Supabase milik Anda.
+>   - **Dari GitHub**: Berkas `.exe` tidak disimpan di daftar folder kode sumber (`dist/` dikecualikan oleh `.gitignore`), melainkan dapat diunduh langsung pada halaman **[GitHub Releases](https://github.com/K1rigayakun/Dapur-Gizi/releases)** (`DapurGizi.exe` atau `DapurGizi-v1.0.0-Release-win64.zip`).
+>   - **Dari Build Lokal / Paket Lengkap**: Berkas executable berada di **`dist/DapurGizi.exe`**.
+> - **Langsung Coba dari `.exe` (Tanpa Perlu Setup `.env` di GitHub)**:
+>   - Pada repositori publik GitHub ini, berkas `.env` dikecualikan demi keamanan sehingga tidak ikut terunggah ke GitHub. Untuk mencoba aplikasi secara langsung dengan database Supabase proyek yang sudah aktif, **silakan langsung jalankan `DapurGizi.exe`** (tidak perlu membuat `.env` ataupun menginstal Python).
+>   - Menjalankan dari source code (`python main.py`) pada clone GitHub membutuhkan pengisian `.env` sendiri dari `.env.example` (atau menggunakan `.env` yang sudah tersedia bila Anda menerima paket proyek lokal lengkap).
 
 Tersedia **dua cara** untuk menjalankan DapurGizi sesuai kebutuhan Anda: menggunakan berkas **`DapurGizi.exe`** siap pakai dari **GitHub Releases** (atau `dist/DapurGizi.exe`), atau menjalankan/membangun dari **source code**.
 
 ### Opsi A — Cara Langsung & Paling Mudah: Jalankan `DapurGizi.exe` *(Direkomendasikan)*
 
-Cara ini **tidak memerlukan file `.env`**, instalasi Python, library, ataupun konfigurasi kode:
+Cara ini **tidak memerlukan instalasi Python, library, ataupun konfigurasi kode**:
 
 1. **Dapatkan `DapurGizi.exe`**
    - **Via GitHub**: Buka tab **[Releases](https://github.com/K1rigayakun/Dapur-Gizi/releases)** pada sisi kanan repositori, klik **Assets** pada rilis terbaru (*Latest Release*), lalu unduh **`DapurGizi.exe`** (atau ekstrak dari `DapurGizi-v1.0.0-Release-win64.zip`).
-   - **Via Paket Proyek Lengkap (`.zip`)**: Buka folder `dist/` lalu temukan **`dist/DapurGizi.exe`**.
-3. **Prasyarat Sistem Windows**
+   - **Via Build Lokal / Paket Lengkap**: Buka folder `dist/` lalu jalankan **`dist/DapurGizi.exe`**.
+2. **Prasyarat Sistem Windows**
    - Sistem operasi **Windows 10 / Windows 11 (64-bit)**.
    - Terpasang **Google Chrome** atau **Microsoft Edge** (digunakan otomatis oleh shell desktop Eel sebagai *window renderer*).
    - Koneksi internet aktif untuk terhubung ke layanan autentikasi dan database **Supabase**.
-4. **Jalankan Aplikasi**
+3. **Jalankan Aplikasi**
    - Klik dua kali **`DapurGizi.exe`**.
    - Jika muncul jendela peringatan *Microsoft Defender SmartScreen* (*"Windows protected your PC"*), klik **More info** lalu pilih **Run anyway** (wajar untuk executable yang belum memakai sertifikat *code-signing* komersial).
    - Jendela desktop DapurGizi akan otomatis terbuka pada layar *Splash* dan *Login*.
-5. **Konfigurasi Kustom *(Opsional)***  
+4. **Konfigurasi Kustom *(Opsional)***  
    Secara bawaan, build rilis `DapurGizi.exe` telah menyertakan konfigurasi publik proyek Supabase (`SUPABASE_URL` dan publishable `SUPABASE_ANON_KEY`, tanpa rahasia administratif apa pun). Jika Anda ingin mengarahkan aplikasi ke proyek Supabase milik unit SPPG Anda sendiri, cukup buat file `.env` di **folder yang sama** dengan `DapurGizi.exe` berisi `SUPABASE_URL` dan `SUPABASE_ANON_KEY` Anda. *(Peringatan keamanan: jangan pernah menaruh `SUPABASE_SERVICE_ROLE_KEY` di `.env` — aplikasi akan menolaknya secara otomatis).*
 
 ---
