@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 190" width="1120" height="190" fill="none">
+  <defs>
+    <linearGradient id="card-bg" x1="0" y1="0" x2="1120" y2="190" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B2921"/>
+      <stop offset="100%" stop-color="#0E3B2E"/>
+    </linearGradient>
+    <linearGradient id="flow-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#12805C"/>
+      <stop offset="50%" stop-color="#FFC83D"/>
+      <stop offset="100%" stop-color="#FF8A3D"/>
+    </linearGradient>
+    <style>
+      .hd { font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif; font-weight: 800; font-size: 13px; }
+      .sub { font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif; font-weight: 500; font-size: 11px; }
+      .cap { font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif; font-weight: 700; font-size: 12px; letter-spacing: 0.8px; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1120" height="190" rx="18" fill="url(#card-bg)" stroke="#1E6B52" stroke-width="1.2"/>
+  <text x="30" y="34" fill="#6EE7B7" class="cap">ALUR OPERASIONAL TERPADU HARIAN SPPG</text>
+
+  <!-- Connector Line -->
+  <line x1="120" y1="98" x2="1000" y2="98" stroke="#1E6B52" stroke-width="3" stroke-dasharray="6 6"/>
+  <line x1="120" y1="98" x2="1000" y2="98" stroke="url(#flow-grad)" stroke-width="3" stroke-dasharray="14 200" stroke-linecap="round">
+    <animate attributeName="stroke-dashoffset" from="214" to="0" dur="2.6s" repeatCount="indefinite"/>
+  </line>
+
+  <!-- Pulse Dot traveling across the pipeline -->
+  <circle cx="120" cy="98" r="5" fill="#FFC83D">
+    <animate attributeName="cx" values="120;1000" dur="4.2s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" dur="4.2s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- Step 1 -->
+  <g transform="translate(30, 56)">
+    <rect x="0" y="0" width="184" height="106" rx="14" fill="#123F32" stroke="#228B68" stroke-width="1.2"/>
+    <circle cx="28" cy="30" r="14" fill="#12805C"/>
+    <text x="24" y="35" fill="#FFFFFF" class="hd">1</text>
+    <text x="52" y="34" fill="#FFFFFF" class="hd">Penerima Manfaat</text>
+    <text x="16" y="64" fill="#DDF5EA" class="sub">6 Kategori MBG resmi,</text>
+    <text x="16" y="81" fill="#DDF5EA" class="sub">validasi NIK/NISN &amp; CSV</text>
+  </g>
+
+  <!-- Step 2 -->
+  <g transform="translate(249, 56)">
+    <rect x="0" y="0" width="184" height="106" rx="14" fill="#123F32" stroke="#228B68" stroke-width="1.2"/>
+    <circle cx="28" cy="30" r="14" fill="#12805C"/>
+    <text x="24" y="35" fill="#FFFFFF" class="hd">2</text>
+    <text x="52" y="34" fill="#FFFFFF" class="hd">Menu &amp; Gizi TKPI</text>
+    <text x="16" y="64" fill="#DDF5EA" class="sub">Kalkulasi TKPI 2019,</text>
+    <text x="16" y="81" fill="#DDF5EA" class="sub">BDD % &amp; approval gizi</text>
+  </g>
+
+  <!-- Step 3 -->
+  <g transform="translate(468, 56)">
+    <rect x="0" y="0" width="184" height="106" rx="14" fill="#123F32" stroke="#FFC83D" stroke-opacity="0.55" stroke-width="1.2"/>
+    <circle cx="28" cy="30" r="14" fill="#FFC83D"/>
+    <text x="24" y="35" fill="#0B2921" class="hd">3</text>
+    <text x="52" y="34" fill="#FFC83D" class="hd">Produksi Dapur</text>
+    <text x="16" y="64" fill="#DDF5EA" class="sub">Batch ompreng, 5 tahap</text>
+    <text x="16" y="81" fill="#DDF5EA" class="sub">memasak &amp; QC porsi</text>
+  </g>
+
+  <!-- Step 4 -->
+  <g transform="translate(687, 56)">
+    <rect x="0" y="0" width="184" height="106" rx="14" fill="#123F32" stroke="#228B68" stroke-width="1.2"/>
+    <circle cx="28" cy="30" r="14" fill="#12805C"/>
+    <text x="24" y="35" fill="#FFFFFF" class="hd">4</text>
+    <text x="52" y="34" fill="#FFFFFF" class="hd">Keamanan Pangan</text>
+    <text x="16" y="64" fill="#DDF5EA" class="sub">Checklist suhu, SLHS,</text>
+    <text x="16" y="81" fill="#DDF5EA" class="sub">insiden &amp; food waste</text>
+  </g>
+
+  <!-- Step 5 -->
+  <g transform="translate(906, 56)">
+    <rect x="0" y="0" width="184" height="106" rx="14" fill="#123F32" stroke="#FF8A3D" stroke-opacity="0.65" stroke-width="1.2"/>
+    <circle cx="28" cy="30" r="14" fill="#FF8A3D"/>
+    <text x="24" y="35" fill="#0B2921" class="hd">5</text>
+    <text x="52" y="34" fill="#FF8A3D" class="hd">Distribusi &amp; Pagu</text>
+    <text x="16" y="64" fill="#DDF5EA" class="sub">Rute serah terima,</text>
+    <text x="16" y="81" fill="#DDF5EA" class="sub">anggaran &amp; ekspor CSV</text>
+  </g>
+</svg>

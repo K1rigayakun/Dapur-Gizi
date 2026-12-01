@@ -35,16 +35,16 @@ export async function renderSettingsPage(containerEl) {
     store.setUnitName(settingsData.unitName);
   }
 
-  const { theme, backendMode } = store.state;
-  const isDemo = backendMode === 'DEMO';
+  const { theme, backendMode, productionLocked } = store.state;
+  const isDemo = !productionLocked && backendMode === 'DEMO';
 
   containerEl.innerHTML = `
     <div class="page-header">
       <div class="page-header__title-group">
-        <span class="page-header__eyebrow">${renderIcon('settings', { size: 14 })} KONFIGURASI SISTEM & JEMBATAN PYTHON EEL</span>
-        <h1 class="page-header__title">Pengaturan Aplikasi, Tema & Integrasi Backend</h1>
+        <span class="page-header__eyebrow">${renderIcon('settings', { size: 14 })} KONFIGURASI SISTEM &amp; UNIT SPPG</span>
+        <h1 class="page-header__title">Pengaturan Aplikasi, Tema &amp; Operasional</h1>
         <p class="page-header__subtitle">
-          Atur tema antarmuka (Terang/Gelap), koneksi jembatan Python Eel 0.18.2, parameter operasional unit SPPG, serta nilai anggaran.
+          Atur tema antarmuka (Terang/Gelap), identitas unit SPPG, serta parameter batas anggaran.
         </p>
       </div>
       <div class="page-header__actions">
@@ -104,39 +104,49 @@ export async function renderSettingsPage(containerEl) {
         </div>
       </div>
 
-      <!-- Python Eel 0.18.2 Integration Switch -->
+      <!-- Session Security & Service Status Card -->
       <div class="col-6 glass-panel">
         <div class="glass-panel__header">
           <div>
-            <h2 class="glass-panel__title">${renderIcon('plug', { size: 18 })} Arsitektur Jembatan Python Eel 0.18.2</h2>
-            <p class="glass-panel__subtitle">Frontend → Eel (<code>await eel.fn(payload)()</code>) → Python → Supabase</p>
+            <h2 class="glass-panel__title">${renderIcon('shield-check', { size: 18 })} Keamanan &amp; Layanan Operasional</h2>
+            <p class="glass-panel__subtitle">Status koneksi layanan dan perlindungan akses unit SPPG</p>
           </div>
           <span class="badge ${eelDetected ? 'badge-success' : 'badge-warning'}">
-            ${eelDetected ? 'Jembatan Eel Aktif' : 'Standalone / Eel Belum Berjalan'}
+            ${eelDetected ? 'Layanan Terhubung' : 'Layanan Belum Siap'}
           </span>
         </div>
 
         <div style="display:flex;gap:10px;margin-bottom:12px;">
-          <button
-            type="button"
-            class="btn ${backendMode === 'DEMO' ? 'btn-primary' : 'btn-secondary'} btn-liquid"
-            id="mode-switch-demo"
-            style="flex:1;"
-          >
-            ${renderIcon('database', { size: 16 })} Mode Demo (Mock API)
-          </button>
-          <button
-            type="button"
-            class="btn ${backendMode === 'PRODUCTION' ? 'btn-primary' : 'btn-secondary'} btn-liquid"
-            id="mode-switch-prod"
-            style="flex:1;"
-          >
-            ${renderIcon('plug', { size: 16 })} Mode Produksi (Python Eel)
-          </button>
+          ${
+            productionLocked
+              ? `
+            <div class="btn btn-primary" style="flex:1;cursor:default;">
+              ${renderIcon('shield-check', { size: 16 })} Terhubung ke Basis Data SPPG Aktif
+            </div>
+          `
+              : `
+            <button
+              type="button"
+              class="btn ${backendMode === 'DEMO' ? 'btn-primary' : 'btn-secondary'} btn-liquid"
+              id="mode-switch-demo"
+              style="flex:1;"
+            >
+              ${renderIcon('database', { size: 16 })} Simulasi Lokal
+            </button>
+            <button
+              type="button"
+              class="btn ${backendMode === 'PRODUCTION' ? 'btn-primary' : 'btn-secondary'} btn-liquid"
+              id="mode-switch-prod"
+              style="flex:1;"
+            >
+              ${renderIcon('shield-check', { size: 16 })} Layanan Utama
+            </button>
+          `
+          }
         </div>
 
         <p style="font-size:12px;color:var(--text-secondary);">
-          <strong>Keamanan Ketat:</strong> Kunci rahasia Supabase (Service Role Key, DB Password, JWT Secret) tidak pernah disimpan di JavaScript frontend. Dalam Mode Produksi, kesalahan backend ditampilkan apa adanya tanpa pernah dipalsukan menjadi respons demo.
+          <strong>Perlindungan Akses:</strong> Sesi dan hak akses diverifikasi berdasarkan peran pengguna aktif pada server. Data sensitif tidak disimpan secara terbuka di antarmuka perangkat.
         </p>
       </div>
     </div>
@@ -241,10 +251,10 @@ export async function renderSettingsPage(containerEl) {
   containerEl.querySelector('#mode-switch-prod')?.addEventListener('click', () => {
     store.setBackendMode('PRODUCTION');
     showToast({
-      title: 'Mode Produksi Python Eel Aktif',
+      title: 'Layanan Operasional Aktif',
       message: eelDetected
-        ? 'Terhubung ke jembatan Python Eel.'
-        : 'Peringatan: Jembatan Python Eel tidak terdeteksi. Panggilan API akan menampilkan status error backend.',
+        ? 'Terhubung ke layanan utama aplikasi.'
+        : 'Peringatan: Layanan utama belum merespons.',
       type: eelDetected ? 'success' : 'warning'
     });
     renderSettingsPage(containerEl);

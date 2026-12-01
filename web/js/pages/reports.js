@@ -15,10 +15,21 @@ import { showToast } from '../components/toast.js';
 import { downloadCsvFile, escapeHtml, formatDateID } from '../utils/format.js';
 import { animatePageEnter, bindInteractiveButtons } from '../utils/motion.js';
 
+function getDefaultMonthPeriod() {
+  const ref = (store.state.selectedOperationDate || new Date().toISOString().slice(0, 10)).slice(0, 7);
+  const [y, m] = ref.split('-').map(Number);
+  const lastDay = y && m ? new Date(y, m, 0).getDate() : 30;
+  return {
+    startDate: `${ref}-01`,
+    endDate: `${ref}-${String(lastDay).padStart(2, '0')}`
+  };
+}
+
+const defaultPeriod = getDefaultMonthPeriod();
 const reportState = {
   reportType: 'production',
-  startDate: '2026-11-01',
-  endDate: '2026-11-30'
+  startDate: defaultPeriod.startDate,
+  endDate: defaultPeriod.endDate
 };
 
 const REPORT_TYPES = [
@@ -163,7 +174,7 @@ export async function renderReportsPage(containerEl) {
 
       <div style="margin-top:20px;display:flex;justify-content:space-between;align-items:flex-end;font-size:12px;color:var(--text-secondary);">
         <div>
-          Dicetak melalui Sistem Desktop DapurGizi • Status Data: ${isDemo ? 'Simulasi Operasional Demo' : 'Database Operasional (Python Eel)'}
+          Dicetak melalui Sistem Manajemen DapurGizi • ${isDemo ? 'Simulasi Operasional' : 'Data Operasional SPPG'}
         </div>
         <div style="text-align:center;min-width:200px;">
           <div>${escapeHtml(city)}, ${formatDateID(store.state.selectedOperationDate)}</div>

@@ -28,7 +28,8 @@ import { escapeHtml } from '../utils/format.js';
 
 export function renderLoginPage(containerEl, onLoginSuccess) {
   if (!containerEl) return;
-  const isDemo = store.state.backendMode === 'DEMO';
+  const productionLocked = Boolean(store.state.productionLocked);
+  const isDemo = !productionLocked && store.state.backendMode === 'DEMO';
   const sessionExpired = store.state.sessionExpiredAlert;
   const showSplash = !store.state.splashShown;
 
@@ -81,8 +82,8 @@ export function renderLoginPage(containerEl, onLoginSuccess) {
               <div style="color:#DDF5EA;">Pemantauan Higienitas & Suhu Inti</div>
             </div>
             <div style="padding:10px;border-radius:10px;background:rgba(255,255,255,0.1);">
-              <div style="font-weight:800;font-size:14px;color:#FFFFFF;">Python Eel</div>
-              <div style="color:#DDF5EA;">Arsitektur Aman Tanpa Ekspos Kunci</div>
+              <div style="font-weight:800;font-size:14px;color:#FFFFFF;">Anggaran &amp; Gizi</div>
+              <div style="color:#DDF5EA;">Kendali Biaya &amp; Standar Nutrisi TKPI</div>
             </div>
           </div>
         </div>
@@ -90,9 +91,9 @@ export function renderLoginPage(containerEl, onLoginSuccess) {
         <!-- Right Authentication Form Pane -->
         <div class="auth-card__form-pane">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
-            <span class="dg-mode-pill ${isDemo ? 'dg-mode-pill--demo' : 'dg-mode-pill--eel'}" id="login-mode-toggle" title="Klik untuk mengalihkan Mode Demo / Mode Produksi Eel">
-              ${renderIcon(isDemo ? 'database' : 'plug', { size: 14 })}
-              <span>${isDemo ? 'DEMO AUTHENTICATION MODE' : 'PYTHON EEL AUTH MODE'}</span>
+            <span class="dg-mode-pill ${isDemo ? 'dg-mode-pill--demo' : 'dg-mode-pill--eel'}" id="login-mode-toggle" style="cursor:${productionLocked ? 'default' : 'pointer'};">
+              ${renderIcon(isDemo ? 'database' : 'shield-check', { size: 14 })}
+              <span>${isDemo ? 'SIMULASI LOKAL' : 'PORTAL OPERASIONAL SPPG'}</span>
             </span>
             ${
               isDemo
@@ -121,8 +122,8 @@ export function renderLoginPage(containerEl, onLoginSuccess) {
           <p style="font-size:13px;color:var(--text-secondary);margin-top:4px;margin-bottom:18px;">
             ${
               isDemo
-                ? 'Mode Demo aktif: autentikasi disimulasikan secara lokal (bukan koneksi langsung ke Supabase).'
-                : 'Mode Produksi aktif: autentikasi diteruskan melalui Python Eel (`auth_login`) ke Supabase.'
+                ? 'Tampilan simulasi lokal sedang aktif untuk pengujian alur kerja.'
+                : 'Masuk menggunakan email kedinasan dan kata sandi akun SPPG Anda.'
             }
           </p>
 
@@ -285,9 +286,9 @@ export function renderLoginPage(containerEl, onLoginSuccess) {
     });
   }
 
-  // Toggle Demo / Production Mode on Login Screen
+  // Toggle Demo / Production Mode on Login Screen (disabled when productionLocked)
   const modeToggle = containerEl.querySelector('#login-mode-toggle');
-  if (modeToggle) {
+  if (modeToggle && !productionLocked) {
     modeToggle.addEventListener('click', () => {
       store.setBackendMode(store.state.backendMode === 'DEMO' ? 'PRODUCTION' : 'DEMO');
       renderLoginPage(containerEl, onLoginSuccess);
@@ -404,13 +405,11 @@ export function renderLoginPage(containerEl, onLoginSuccess) {
       store.setSession(res.data);
       showToast({
         title: `Selamat Datang, ${res.data.user.name}`,
-        message: `Sesi aktif sebagai ${res.data.user.role} (${res.data.isDemo ? 'Mode Demo' : 'Python Eel'}).`,
+        message: `Sesi aktif sebagai ${res.data.user.role}.`,
         type: 'success'
       });
 
-      setTimeout(() => {
-        if (typeof onLoginSuccess === 'function') onLoginSuccess();
-      }, 320);
+      if (typeof onLoginSuccess === 'function') onLoginSuccess();
     });
   }
 

@@ -26,12 +26,57 @@ export const NAV_ITEMS = [
   { id: 'settings', label: 'Pengaturan Sistem', icon: 'settings', group: 'SISTEM' }
 ];
 
+function updateSidebarInPlace(containerEl, currentRoute, unreadNotificationCount) {
+  const navContainer = containerEl.querySelector('#sidebar-nav-container');
+  const indicatorEl = containerEl.querySelector('#sidebar-active-indicator');
+  if (!navContainer || !indicatorEl) return false;
+
+  let activeBtn = null;
+  containerEl.querySelectorAll('.dg-sidebar__link[data-route]').forEach((btn) => {
+    const route = btn.getAttribute('data-route');
+    const isActive = route === currentRoute;
+    btn.classList.toggle('is-active', isActive);
+    btn.setAttribute('aria-current', isActive ? 'page' : 'false');
+    if (isActive) {
+      activeBtn = btn;
+    }
+
+    if (route === 'notifications') {
+      const existingBadge = btn.querySelector('.dg-sidebar__link-badge');
+      if (unreadNotificationCount > 0) {
+        if (existingBadge) {
+          existingBadge.textContent = String(unreadNotificationCount);
+        } else {
+          const badge = document.createElement('span');
+          badge.className = 'dg-sidebar__link-badge';
+          badge.textContent = String(unreadNotificationCount);
+          btn.appendChild(badge);
+        }
+      } else if (existingBadge) {
+        existingBadge.remove();
+      }
+    }
+  });
+
+  if (activeBtn) {
+    animateSidebarIndicator(navContainer, indicatorEl, activeBtn, false);
+  }
+  return true;
+}
+
 export function renderSidebar(containerEl, onNavigate) {
   if (!containerEl) return;
-  const { currentRoute, sidebarCollapsed, session, unreadNotificationCount, roleMatrix, unitName, backendMode } = store.state;
+  const { currentRoute, sidebarCollapsed, session, unreadNotificationCount, roleMatrix, unitName } = store.state;
   const userRole = session && session.user ? session.user.role : '';
-  const unitLabel = unitName || (session && session.user && session.user.unit) || (backendMode === 'DEMO' ? 'SPPG Medan Baru 04' : 'Unit SPPG Aktif');
+  const unitLabel = unitName || (session && session.user && session.user.unit) || 'Unit SPPG Aktif';
+  const sidebarKey = `${userRole}|${sidebarCollapsed}|${unitLabel}`;
 
+  // Preserve DOM & existing indicator position when switching menu items so morph glides directly C -> A
+  if (containerEl.dataset.sidebarKey === sidebarKey && updateSidebarInPlace(containerEl, currentRoute, unreadNotificationCount)) {
+    return;
+  }
+
+  containerEl.dataset.sidebarKey = sidebarKey;
   const visibleItems = NAV_ITEMS.filter((item) => canAccessModule(userRole, item.id, roleMatrix));
 
   let currentGroup = '';
@@ -106,21 +151,21 @@ export function renderSidebar(containerEl, onNavigate) {
     </div>
   `;
 
-  // Bind navigation clicks
   const navContainer = containerEl.querySelector('#sidebar-nav-container');
   const indicatorEl = containerEl.querySelector('#sidebar-active-indicator');
   const activeBtn = containerEl.querySelector(`.dg-sidebar__link[data-route="${currentRoute}"]`);
 
   if (navContainer && indicatorEl && activeBtn) {
-    requestAnimationFrame(() => {
-      animateSidebarIndicator(navContainer, indicatorEl, activeBtn);
-    });
+    animateSidebarIndicator(navContainer, indicatorEl, activeBtn, true);
   }
 
   containerEl.querySelectorAll('.dg-sidebar__link[data-route]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const route = btn.getAttribute('data-route');
-      if (route && typeof onNavigate === 'function') {
+      if (!route) return;
+      // Move active indicator immediately on click without waiting for async data fetch
+      updateSidebarInPlace(containerEl, route, store.state.unreadNotificationCount);
+      if (typeof onNavigate === 'function') {
         onNavigate(route);
       }
     });

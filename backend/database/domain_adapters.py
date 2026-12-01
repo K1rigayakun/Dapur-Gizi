@@ -8,7 +8,7 @@ menyisipkan logika bisnis atau ketergantungan langsung ke klien Supabase.
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Mapping, Sequence
 
@@ -189,24 +189,32 @@ class FoodCompositionRepositoryAdapter:
 
     def __init__(self, repository: Repository) -> None:
         self._repo = repository
-        self._tkpi_fallback = InMemoryFoodCompositionRepository()
+        # Katalog Python hanya untuk uji in-memory. Supabase tidak boleh
+        # diam-diam memakai angka yang tertanam di kode.
+        self._tkpi_fallback = (
+            None if _is_supabase(repository) else InMemoryFoodCompositionRepository()
+        )
 
     @staticmethod
     def _row_to_comp(row: Mapping[str, Any]) -> dict[str, Any]:
+        aliases = row.get("aliases") or []
+        if isinstance(aliases, str):
+            aliases = [part.strip() for part in aliases.split(",") if part.strip()]
+        source = str(row.get("source_reference") or "Referensi Database SPPG")
         return {
-            "code": str(row.get("id")),
+            "code": str(row.get("reference_code") or row.get("id")),
             "name": str(row.get("food_name") or ""),
-            "aliases": [],
+            "aliases": list(aliases),
             "basis_weight": 100.0,
             "basis_unit": "gram",
             "energy_kcal": _num_float(row.get("energy_kcal_per_100g")),
             "protein_g": _num_float(row.get("protein_g_per_100g")),
             "carbs_g": _num_float(row.get("carbs_g_per_100g")),
             "fat_g": _num_float(row.get("fat_g_per_100g")),
-            "edible_portion_pct": 100.0,
-            "source_name": str(row.get("source_reference") or "Referensi Database SPPG"),
+            "edible_portion_pct": _num_float(row.get("edible_portion_pct"), 100.0) or 100.0,
+            "source_name": source,
             "source_edition": str(row.get("edition") or ""),
-            "is_verified": True,
+            "is_verified": "DEMO-SEED" not in source.upper(),
         }
 
     def _db_items(self) -> list[dict[str, Any]]:
@@ -222,7 +230,14 @@ class FoodCompositionRepositoryAdapter:
             row = self._repo.get(self.TABLE, uid)
             if row:
                 return self._row_to_comp(row)
-        return self._tkpi_fallback.get_by_code(clean)
+        db_rows = self._repo.select(
+            self.TABLE, filters={"reference_code": clean.upper()}, limit=1
+        )
+        if db_rows:
+            return self._row_to_comp(db_rows[0])
+        if self._tkpi_fallback is not None:
+            return self._tkpi_fallback.get_by_code(clean)
+        return None
 
     def search_by_name(self, name: str) -> dict[str, Any] | None:
         query = str(name or "").strip().lower()
@@ -232,23 +247,23 @@ class FoodCompositionRepositoryAdapter:
         db_items = self._db_items()
         verified_db = [it for it in db_items if "DEMO-SEED" not in it["source_name"].upper()]
         demo_db = [it for it in db_items if "DEMO-SEED" in it["source_name"].upper()]
+        verified_idx = InMemoryFoodCompositionRepository(verified_db) if verified_db else None
 
-        # 1. Exact match in non-demo DB rows, then official TKPI 2019 baseline
-        if verified_db:
-            verified_idx = InMemoryFoodCompositionRepository(verified_db)
-            if query in verified_idx._by_name:
-                return dict(verified_idx._by_name[query])
-        if query in self._tkpi_fallback._by_name:
+        # 1. Exact match in non-demo DB rows, then in-memory TKPI baseline (unit tests only)
+        if verified_idx is not None and query in verified_idx._by_name:
+            return dict(verified_idx._by_name[query])
+        if self._tkpi_fallback is not None and query in self._tkpi_fallback._by_name:
             return dict(self._tkpi_fallback._by_name[query])
 
-        # 2. Token overlap in non-demo DB rows, then official TKPI 2019 baseline
-        if verified_db:
+        # 2. Token overlap in non-demo DB rows, then in-memory TKPI baseline (unit tests only)
+        if verified_idx is not None:
             match = verified_idx.search_by_name(name)
             if match:
                 return match
-        tkpi_match = self._tkpi_fallback.search_by_name(name)
-        if tkpi_match:
-            return tkpi_match
+        if self._tkpi_fallback is not None:
+            tkpi_match = self._tkpi_fallback.search_by_name(name)
+            if tkpi_match:
+                return tkpi_match
 
         # 3. Last-resort fallback to demo DB seed entries
         if demo_db:
@@ -257,8 +272,9 @@ class FoodCompositionRepositoryAdapter:
 
     def list_all(self) -> list[dict[str, Any]]:
         combined: dict[str, dict[str, Any]] = {}
-        for item in self._tkpi_fallback.list_all():
-            combined[item["name"].strip().lower()] = item
+        if self._tkpi_fallback is not None:
+            for item in self._tkpi_fallback.list_all():
+                combined[item["name"].strip().lower()] = item
         for item in self._db_items():
             key = item["name"].strip().lower()
             if "DEMO-SEED" in item["source_name"].upper() and key in combined:
@@ -718,7 +734,7 @@ class FoodSafetyRepositoryAdapter:
             payload.get("status")
             or ("Memenuhi Syarat" if items and checked_count == len(items) else "Perlu Verifikasi")
         )
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
         if existing_rows:
             checklist_id = str(existing_rows[0]["id"])

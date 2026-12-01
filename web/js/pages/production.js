@@ -408,20 +408,21 @@ export async function renderProductionPage(containerEl) {
 
 function openProductionModal(editingProd, triggerEl, onSuccess) {
   const isEdit = Boolean(editingProd);
+  const todayIso = store.state.selectedOperationDate || new Date().toISOString().slice(0, 10);
   const p = editingProd || {
-    date: '2026-11-13',
-    dayLabel: 'Jumat',
-    batchCode: 'BATCH-MDN04-1113',
-    menuName: 'Nasi Putih, Ikan Kembung Pesmol Kuning, Tempe Orek, Sayur Lodeh & Melon',
-    plannedPortions: 2960,
-    actualPortions: 2960,
-    qcPassedPortions: 2960,
-    foodCostTotal: 29100000,
-    operationalCostTotal: 6150000,
-    leadChef: 'Chef Surya Darma',
-    status: 'Sedang Berjalan',
+    date: todayIso,
+    dayLabel: '',
+    batchCode: '',
+    menuName: '',
+    plannedPortions: 0,
+    actualPortions: 0,
+    qcPassedPortions: 0,
+    foodCostTotal: 0,
+    operationalCostTotal: 0,
+    leadChef: '',
+    status: 'Terjadwal',
     isEffectiveServiceDay: true,
-    notes: 'Persiapan produksi terverifikasi.'
+    notes: ''
   };
 
   openModal({

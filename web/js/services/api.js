@@ -17,6 +17,28 @@ import { store } from '../state.js';
 import { mockApiHandlers } from './mock-api.js';
 
 const DEFAULT_TIMEOUT_MS = 10000;
+const READ_CACHE_TTL_MS = 15000;
+
+const CACHEABLE_READ_FNS = new Set([
+  'dashboard_get_summary',
+  'beneficiaries_list',
+  'menus_list',
+  'production_list',
+  'distributions_list',
+  'hygiene_get_checklist',
+  'slhs_list',
+  'budget_get_summary',
+  'budget_get_parameters',
+  'users_list',
+  'notifications_list',
+  'settings_get'
+]);
+
+const _readCache = new Map();
+
+export function clearApiReadCache() {
+  _readCache.clear();
+}
 
 /**
  * Checks whether the real Python Eel WebSocket bridge is present and active.
@@ -63,15 +85,36 @@ export async function callApi(functionName, payload = {}, options = {}) {
   const eelPresent = isEelAvailable();
   store.setEelConnected(eelPresent);
 
-  const currentMode = store.state.backendMode; // 'DEMO' | 'PRODUCTION'
+  const currentMode = store.state.productionLocked ? 'PRODUCTION' : store.state.backendMode; // 'DEMO' | 'PRODUCTION'
+  const isCacheableRead =
+    CACHEABLE_READ_FNS.has(functionName) && !(payload && payload.forceRefresh);
+  const userIdKey = store.state.session?.user?.id || 'anon';
+  let cacheKey = '';
+  if (isCacheableRead) {
+    try {
+      cacheKey = `${currentMode}|${userIdKey}|${functionName}|${JSON.stringify(payload || {})}`;
+    } catch (_) {
+      cacheKey = '';
+    }
+    if (cacheKey) {
+      const hit = _readCache.get(cacheKey);
+      if (hit && Date.now() - hit.ts < READ_CACHE_TTL_MS) {
+        return structuredClone ? structuredClone(hit.res) : JSON.parse(JSON.stringify(hit.res));
+      }
+      _readCache.delete(cacheKey);
+    }
+  } else {
+    // Any mutation or auth call immediately invalidates cached read responses
+    clearApiReadCache();
+  }
 
-  // If user configured PRODUCTION mode, strictly require real Python Eel bridge
+  // If user configured PRODUCTION mode, strictly require real backend bridge
   if (currentMode === 'PRODUCTION') {
     if (!eelPresent) {
       return {
         success: false,
         data: null,
-        error: `Mode Produksi aktif, tetapi jembatan Python Eel (/eel.js) tidak terdeteksi. Jalankan aplikasi melalui 'python main.py' atau alihkan ke Mode Demo.`,
+        error: 'Layanan aplikasi belum siap. Muat ulang aplikasi atau periksa koneksi layanan.',
         meta: { source: 'EEL_BRIDGE_MISSING', timestamp: new Date().toISOString() }
       };
     }
@@ -80,7 +123,7 @@ export async function callApi(functionName, payload = {}, options = {}) {
       return {
         success: false,
         data: null,
-        error: `Fungsi Python @eel.expose "${functionName}" belum terdaftar pada backend Python. Lihat INTEGRATION.md untuk spesifikasi kontrak.`,
+        error: `Layanan "${functionName}" belum tersedia pada sistem.`,
         meta: { source: 'EEL_FUNCTION_PENDING', timestamp: new Date().toISOString() }
       };
     }
@@ -88,10 +131,16 @@ export async function callApi(functionName, payload = {}, options = {}) {
     try {
       const eelPromise = window.eel[functionName](payload)();
       const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error(`Batas waktu panggilan Eel (${timeoutMs}ms) terlampaui.`)), timeoutMs)
+        setTimeout(() => reject(new Error(`Batas waktu permintaan layanan (${timeoutMs}ms) terlampaui.`)), timeoutMs)
       );
       const rawResponse = await Promise.race([eelPromise, timeoutPromise]);
       const validated = validateApiResponse(rawResponse, functionName);
+      if (validated.success && cacheKey) {
+        _readCache.set(cacheKey, {
+          ts: Date.now(),
+          res: structuredClone ? structuredClone(validated) : JSON.parse(JSON.stringify(validated))
+        });
+      }
       if (
         !validated.success &&
         store.state.session &&
@@ -99,6 +148,7 @@ export async function callApi(functionName, payload = {}, options = {}) {
         functionName !== 'auth_get_session' &&
         /sesi tidak aktif|telah berakhir|kedaluwarsa|kadaluarsa/i.test(validated.error || '')
       ) {
+        clearApiReadCache();
         store.triggerSessionExpired();
       }
       return validated;
@@ -106,7 +156,7 @@ export async function callApi(functionName, payload = {}, options = {}) {
       return {
         success: false,
         data: null,
-        error: `Kesalahan komunikasi Eel pada "${functionName}": ${err && err.message ? err.message : String(err)}`,
+        error: `Gagal memproses "${functionName}": ${err && err.message ? err.message : String(err)}`,
         meta: { source: 'EEL_RUNTIME_ERROR', timestamp: new Date().toISOString() }
       };
     }
@@ -118,19 +168,26 @@ export async function callApi(functionName, payload = {}, options = {}) {
     return {
       success: false,
       data: null,
-      error: `Handler "${functionName}" tidak ditemukan pada layanan Demo API.`,
+      error: `Handler "${functionName}" tidak ditemukan pada layanan simulasi.`,
       meta: { source: 'DEMO_MODE', timestamp: new Date().toISOString() }
     };
   }
 
   try {
     const rawDemoResponse = await mockHandler.call(mockApiHandlers, payload);
-    return validateApiResponse(rawDemoResponse, functionName);
+    const validatedDemo = validateApiResponse(rawDemoResponse, functionName);
+    if (validatedDemo.success && cacheKey) {
+      _readCache.set(cacheKey, {
+        ts: Date.now(),
+        res: structuredClone ? structuredClone(validatedDemo) : JSON.parse(JSON.stringify(validatedDemo))
+      });
+    }
+    return validatedDemo;
   } catch (err) {
     return {
       success: false,
       data: null,
-      error: `Kesalahan eksekusi Demo API pada "${functionName}": ${err.message || String(err)}`,
+      error: `Kesalahan eksekusi simulasi pada "${functionName}": ${err.message || String(err)}`,
       meta: { source: 'DEMO_MODE', timestamp: new Date().toISOString() }
     };
   }

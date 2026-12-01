@@ -534,16 +534,16 @@ function openNutritionCalculatorModal(triggerEl) {
 function openMenuFormModal(editingMenu, triggerEl, onSuccess) {
   const isEdit = Boolean(editingMenu);
   const m = editingMenu || {
-    weekLabel: selectedWeek !== 'ALL' ? selectedWeek : 'Minggu 46 (09–13 Nov 2026)',
-    dayName: 'Jumat',
-    date: store.state.selectedOperationDate || '2026-11-13',
+    weekLabel: selectedWeek !== 'ALL' ? selectedWeek : '',
+    dayName: 'Senin',
+    date: store.state.selectedOperationDate || new Date().toISOString().slice(0, 10),
     name: '',
-    plannedPortions: 2960,
-    caloriesKcal: 650,
-    proteinGram: 29.0,
-    carbsGram: 83.0,
-    fatGram: 19.5,
-    costEstimatePerPortion: 11900,
+    plannedPortions: 0,
+    caloriesKcal: 0,
+    proteinGram: 0,
+    carbsGram: 0,
+    fatGram: 0,
+    costEstimatePerPortion: 0,
     status: 'Draft',
     ingredients: []
   };
@@ -760,7 +760,11 @@ function openMenuReviewModal(menu, triggerEl, onSuccess) {
       btn.addEventListener('click', async () => {
         const decision = dialog.querySelector('#review-decision').value;
         const reviewNotes = dialog.querySelector('#review-notes').value;
-        const reviewer = store.state.session?.user?.name || 'Dr. Hendra Wijaya, M.Gz';
+        const reviewer = store.state.session?.user?.name || '';
+        if (!reviewer) {
+          showToast({ title: 'Sesi Tidak Valid', message: 'Identitas peninjau tidak ditemukan pada sesi.', type: 'danger' });
+          return;
+        }
         btn.disabled = true;
         const res = await callApi('menus_review', { id: menu.id, decision, reviewNotes, reviewer });
         btn.disabled = false;

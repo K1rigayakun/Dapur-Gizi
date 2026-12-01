@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" fill="none">
+  <defs>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="1200" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#071915"/>
+      <stop offset="45%" stop-color="#0B4F3A"/>
+      <stop offset="100%" stop-color="#12805C"/>
+    </linearGradient>
+    <linearGradient id="logo-bg" x1="0" y1="0" x2="120" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#16986E"/>
+      <stop offset="100%" stop-color="#093E2D"/>
+    </linearGradient>
+    <linearGradient id="warm-grad" x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFC83D"/>
+      <stop offset="100%" stop-color="#FF8A3D"/>
+    </linearGradient>
+    <linearGradient id="shimmer-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#DDF5EA" stop-opacity="0.1"/>
+      <stop offset="50%" stop-color="#FFC83D" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#DDF5EA" stop-opacity="0.1"/>
+    </linearGradient>
+    <radialGradient id="orb-emerald" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#34D399" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orb-gold" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFC83D" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFC83D" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid-pattern" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#DDF5EA" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+    <style>
+      .title { font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, -apple-system, sans-serif; font-weight: 800; letter-spacing: -1.2px; }
+      .subtitle { font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, -apple-system, sans-serif; font-weight: 500; }
+      .pill-text { font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, -apple-system, sans-serif; font-weight: 700; font-size: 13px; }
+      @keyframes floatSlow {
+        0%, 100% { transform: translateY(0px); }
+        50% { transform: translateY(-8px); }
+      }
+      @keyframes pulseGlow {
+        0%, 100% { opacity: 0.75; transform: scale(1); }
+        50% { opacity: 1; transform: scale(1.06); }
+      }
+      @keyframes waveSlide {
+        0% { transform: translateX(0); }
+        100% { transform: translateX(-600px); }
+      }
+      @keyframes barScan {
+        0% { transform: translateX(-280px); }
+        100% { transform: translateX(620px); }
+      }
+      @keyframes fadeSlideUp {
+        0% { opacity: 0.65; transform: translateY(2px); }
+        50% { opacity: 1; transform: translateY(0px); }
+        100% { opacity: 0.65; transform: translateY(2px); }
+      }
+      .float-logo { animation: floatSlow 4.5s ease-in-out infinite; transform-origin: 150px 155px; }
+      .glow-sun { animation: pulseGlow 3.2s ease-in-out infinite; transform-origin: 188px 116px; }
+      .wave-anim { animation: waveSlide 14s linear infinite; }
+      .scan-line { animation: barScan 3.8s ease-in-out infinite; }
+      .pill-pulse { animation: fadeSlideUp 4s ease-in-out infinite; }
+    </style>
+  </defs>
+
+  <!-- Rounded Canvas -->
+  <rect x="0" y="0" width="1200" height="360" rx="22" fill="url(#bg-grad)"/>
+  <rect x="0" y="0" width="1200" height="360" rx="22" fill="url(#grid-pattern)"/>
+
+  <!-- Ambient Animated Orbs -->
+  <circle cx="200" cy="90" r="190" fill="url(#orb-emerald)">
+    <animate attributeName="cx" values="200;240;200" dur="9s" repeatCount="indefinite"/>
+    <animate attributeName="cy" values="90;120;90" dur="9s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="1020" cy="240" r="220" fill="url(#orb-gold)">
+    <animate attributeName="cx" values="1020;970;1020" dur="11s" repeatCount="indefinite"/>
+    <animate attributeName="cy" values="240;200;240" dur="11s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- Subtle Floating Particle Dots -->
+  <circle cx="880" cy="70" r="3" fill="#FFC83D" opacity="0.7">
+    <animate attributeName="cy" values="70;52;70" dur="4s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="960" cy="115" r="4" fill="#6EE7B7" opacity="0.6">
+    <animate attributeName="cy" values="115;95;115" dur="5.2s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="1100" cy="80" r="2.5" fill="#FF8A3D" opacity="0.75">
+    <animate attributeName="cy" values="80;64;80" dur="3.6s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- Top Right Status Pill -->
+  <g transform="translate(888, 36)">
+    <rect x="0" y="0" width="268" height="34" rx="17" fill="#FFFFFF" fill-opacity="0.1" stroke="#6EE7B7" stroke-opacity="0.35"/>
+    <circle cx="20" cy="17" r="5" fill="#22C55E">
+      <animate attributeName="opacity" values="1;0.35;1" dur="1.8s" repeatCount="indefinite"/>
+    </circle>
+    <text x="34" y="22" fill="#DDF5EA" class="pill-text">SPPG Desktop Suite • v1.0.0</text>
+  </g>
+
+  <!-- Animated DapurGizi Emblem -->
+  <g class="float-logo">
+    <!-- Outer Glow Ring -->
+    <rect x="86" y="88" width="132" height="132" rx="34" fill="#12805C" fill-opacity="0.28" stroke="#6EE7B7" stroke-opacity="0.4" stroke-width="1.5"/>
+    <!-- Main Badge -->
+    <rect x="96" y="98" width="112" height="112" rx="28" fill="url(#logo-bg)"/>
+    <!-- Leaf -->
+    <path d="M120 158 C120 137 137 120 158 120 C175 120 186 132 186 132 C186 132 175 167 148 177 C132 182 120 171 120 158 Z" fill="#DDF5EA" fill-opacity="0.95"/>
+    <path d="M130 163 C144 163 160 151 174 134" stroke="#12805C" stroke-width="5" stroke-linecap="round"/>
+    <!-- Warm Golden Sun -->
+    <circle cx="179" cy="127" r="13" fill="url(#warm-grad)" class="glow-sun"/>
+    <!-- Bowl -->
+    <path d="M116 181 H188 C184 194 170 202 152 202 C134 202 120 194 116 181 Z" fill="url(#warm-grad)"/>
+  </g>
+
+  <!-- Main Heading & Subtitle -->
+  <text x="262" y="138" fill="#FFFFFF" font-size="56" class="title">Dapur<tspan fill="#FFC83D">Gizi</tspan></text>
+  <text x="264" y="176" fill="#DDF5EA" font-size="20" class="subtitle">Sistem Manajemen Operasional SPPG — Program Makan Bergizi Gratis (MBG)</text>
+
+  <!-- Animated Shimmer Accent Line -->
+  <rect x="264" y="196" width="580" height="3" rx="1.5" fill="#FFFFFF" fill-opacity="0.14"/>
+  <clipPath id="line-clip">
+    <rect x="264" y="196" width="580" height="3" rx="1.5"/>
+  </clipPath>
+  <g clip-path="url(#line-clip)">
+    <rect x="264" y="196" width="220" height="3" rx="1.5" fill="url(#shimmer-grad)" class="scan-line"/>
+  </g>
+
+  <!-- Feature / Tech Pills -->
+  <g transform="translate(264, 222)" class="pill-pulse">
+    <rect x="0" y="0" width="166" height="34" rx="10" fill="#FFFFFF" fill-opacity="0.11" stroke="#FFFFFF" stroke-opacity="0.18"/>
+    <text x="16" y="22" fill="#FFFFFF" class="pill-text">Python 3.13 + Eel</text>
+
+    <rect x="178" y="0" width="212" height="34" rx="10" fill="#FFFFFF" fill-opacity="0.11" stroke="#FFFFFF" stroke-opacity="0.18"/>
+    <text x="194" y="22" fill="#6EE7B7" class="pill-text">Supabase Auth + RLS</text>
+
+    <rect x="402" y="0" width="150" height="34" rx="10" fill="#FFFFFF" fill-opacity="0.11" stroke="#FFFFFF" stroke-opacity="0.18"/>
+    <text x="418" y="22" fill="#FFC83D" class="pill-text">12 Modul Terpadu</text>
+
+    <rect x="564" y="0" width="186" height="34" rx="10" fill="#FFFFFF" fill-opacity="0.11" stroke="#FFFFFF" stroke-opacity="0.18"/>
+    <text x="580" y="22" fill="#FF8A3D" class="pill-text">Windows Desktop .exe</text>
+  </g>
+
+  <!-- Animated Bottom Wave -->
+  <clipPath id="canvas-clip">
+    <rect x="0" y="0" width="1200" height="360" rx="22"/>
+  </clipPath>
+  <g clip-path="url(#canvas-clip)">
+    <g class="wave-anim" opacity="0.22">
+      <path d="M0 320 Q 150 292 300 320 T 600 320 T 900 320 T 1200 320 T 1500 320 T 1800 320 L 1800 365 L 0 365 Z" fill="#6EE7B7"/>
+    </g>
+    <g opacity="0.16">
+      <path d="M0 332 Q 200 308 400 332 T 800 332 T 1200 332 L 1200 365 L 0 365 Z" fill="#FFC83D"/>
+    </g>
+  </g>
+</svg>

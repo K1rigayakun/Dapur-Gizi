@@ -25,7 +25,7 @@ async function bootstrapApp() {
   // 1. Apply persisted theme
   document.documentElement.setAttribute('data-theme', store.state.theme);
 
-  // 2. Detect Python Eel runtime availability and auto-select PRODUCTION mode on first launch when Supabase is configured
+  // 2. Detect Python Eel runtime availability and enforce PRODUCTION mode when Supabase/EXE is active
   const eelPresent = isEelAvailable();
   store.setEelConnected(eelPresent);
   if (eelPresent) {
@@ -35,11 +35,15 @@ async function bootstrapApp() {
     } catch (_) {
       hasModePref = false;
     }
-    if (!hasModePref && window.eel && typeof window.eel.get_app_status === 'function') {
+    if (window.eel && typeof window.eel.get_app_status === 'function') {
       try {
         const statusRes = await window.eel.get_app_status()();
-        if (statusRes && statusRes.success && statusRes.data && statusRes.data.supabaseConfigured) {
-          store.setBackendMode('PRODUCTION');
+        if (statusRes && statusRes.success && statusRes.data) {
+          if (statusRes.data.productionLocked) {
+            store.setProductionLocked(true);
+          } else if (!hasModePref && statusRes.data.supabaseConfigured) {
+            store.setBackendMode('PRODUCTION');
+          }
         }
       } catch (_) {
         // Keep current default mode if status check fails
@@ -104,15 +108,29 @@ async function bootstrapApp() {
     }
   });
 
+  if (!store.state.productionLocked) {
+    window.__DAPURGIZI_APP__ = {
+      store,
+      navigate: handleNavigation,
+      renderAppRoot
+    };
+  } else if ('__DAPURGIZI_APP__' in window) {
+    delete window.__DAPURGIZI_APP__;
+  }
+
   renderAppRoot();
 }
 
-function syncShellChrome() {
+function syncShellChrome(routeOnly = false) {
   const sidebarEl = document.getElementById('app-sidebar');
   const topbarEl = document.getElementById('app-topbar');
   if (sidebarEl) renderSidebar(sidebarEl, handleNavigation);
-  if (topbarEl) renderTopbar(topbarEl, handleNavigation);
+  if (topbarEl && (!routeOnly || topbarEl.children.length === 0)) {
+    renderTopbar(topbarEl, handleNavigation);
+  }
 }
+
+const syncSidebarOnRoute = () => syncShellChrome(true);
 
 async function handleNavigation(targetRoute) {
   if (targetRoute === '__logout__') {
@@ -131,7 +149,7 @@ async function handleNavigation(targetRoute) {
 
   const mainEl = document.getElementById('app-main-content');
   if (mainEl) {
-    await navigateTo(targetRoute, mainEl, syncShellChrome);
+    await navigateTo(targetRoute, mainEl, syncSidebarOnRoute);
   }
 }
 
@@ -159,14 +177,7 @@ function renderAppRoot() {
   syncShellChrome();
   refreshUnreadNotifications();
   const mainEl = document.getElementById('app-main-content');
-  navigateTo(store.state.currentRoute || 'dashboard', mainEl, syncShellChrome);
+  navigateTo(store.state.currentRoute || 'dashboard', mainEl, syncSidebarOnRoute);
 }
-
-// Expose helper for automated verification / testing
-window.__DAPURGIZI_APP__ = {
-  store,
-  navigate: handleNavigation,
-  renderAppRoot
-};
 
 bootstrapApp();

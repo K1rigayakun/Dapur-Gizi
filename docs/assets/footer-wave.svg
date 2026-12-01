@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 110" width="1200" height="110" fill="none">
+  <defs>
+    <linearGradient id="ft-grad" x1="0" y1="0" x2="1200" y2="110" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0A1F1A"/>
+      <stop offset="50%" stop-color="#0B4F3A"/>
+      <stop offset="100%" stop-color="#12805C"/>
+    </linearGradient>
+    <style>
+      .ft-title { font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif; font-weight: 700; font-size: 14px; }
+      .ft-sub { font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif; font-weight: 500; font-size: 12px; }
+      @keyframes waveDrift {
+        0% { transform: translateX(0); }
+        100% { transform: translateX(-600px); }
+      }
+      .drift { animation: waveDrift 12s linear infinite; }
+    </style>
+  </defs>
+  <clipPath id="ft-clip">
+    <rect x="0" y="0" width="1200" height="110" rx="18"/>
+  </clipPath>
+  <rect x="0" y="0" width="1200" height="110" rx="18" fill="url(#ft-grad)"/>
+  <g clip-path="url(#ft-clip)">
+    <g class="drift" opacity="0.18">
+      <path d="M0 30 Q 150 5 300 30 T 600 30 T 900 30 T 1200 30 T 1500 30 T 1800 30 L 1800 120 L 0 120 Z" fill="#6EE7B7"/>
+    </g>
+    <path d="M0 45 Q 300 15 600 45 T 1200 45 L 1200 110 L 0 110 Z" fill="#FFC83D" opacity="0.10"/>
+  </g>
+  <text x="600" y="54" text-anchor="middle" fill="#FFFFFF" class="ft-title">DapurGizi — Fresh Nusantara SPPG Desktop Management Suite</text>
+  <text x="600" y="78" text-anchor="middle" fill="#DDF5EA" class="ft-sub">Dibangun oleh Tim DapurGizi • Python Eel + Supabase PostgreSQL + Anime.js v4</text>
+</svg>

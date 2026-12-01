@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -18,6 +20,9 @@ GENERIC_RESET_MESSAGE = (
 )
 
 MIN_PASSWORD_LENGTH = 6
+MAX_FAILED_ATTEMPTS = 5
+ATTEMPT_WINDOW_SECONDS = 300
+LOCKOUT_SECONDS = 60
 
 
 class AuthService:
@@ -30,6 +35,37 @@ class AuthService:
         self._provider = provider
         self._sessions = sessions
         self._repository = repository
+        self._lock = threading.RLock()
+        self._failed_attempts: dict[str, list[float]] = {}
+        self._locked_until: dict[str, float] = {}
+
+    def _check_rate_limit(self, email: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            locked_until = self._locked_until.get(email, 0.0)
+            if now < locked_until:
+                wait_sec = max(1, int(locked_until - now))
+                raise PermissionError(
+                    f"Terlalu banyak percobaan masuk gagal. Coba lagi dalam {wait_sec} detik."
+                )
+
+    def _record_failure(self, email: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            recent = [
+                ts for ts in self._failed_attempts.get(email, [])
+                if now - ts <= ATTEMPT_WINDOW_SECONDS
+            ]
+            recent.append(now)
+            self._failed_attempts[email] = recent
+            if len(recent) >= MAX_FAILED_ATTEMPTS:
+                self._locked_until[email] = now + LOCKOUT_SECONDS
+                self._failed_attempts[email] = []
+
+    def _clear_failures(self, email: str) -> None:
+        with self._lock:
+            self._failed_attempts.pop(email, None)
+            self._locked_until.pop(email, None)
 
     def login(self, payload: dict[str, Any]) -> dict[str, Any]:
         email = str(payload.get("email") or "").strip().lower()
@@ -39,7 +75,13 @@ class AuthService:
         if not email or not password:
             raise ValueError("Email dan kata sandi wajib diisi.")
 
-        result = self._provider.sign_in(email, password)
+        self._check_rate_limit(email)
+        try:
+            result = self._provider.sign_in(email, password)
+        except PermissionError:
+            self._record_failure(email)
+            raise
+        self._clear_failures(email)
         self._repository.set_access_token(result.access_token)
         session = self._sessions.start(
             result.user,

@@ -95,32 +95,30 @@ export function bindInteractiveButtons(root = document) {
 
 /**
  * C. Sidebar Indicator Slide
- * Smoothly glides the active indicator pill to the active navigation item.
+ * Smoothly moves the active indicator pill directly from its current item to the clicked item.
  */
-let sidebarIndicatorAnimatable = null;
-
-export function animateSidebarIndicator(navContainer, indicatorEl, activeItemEl) {
+export function animateSidebarIndicator(navContainer, indicatorEl, activeItemEl, immediate = false) {
   if (!navContainer || !indicatorEl || !activeItemEl) return;
-  const navRect = navContainer.getBoundingClientRect();
-  const itemRect = activeItemEl.getBoundingClientRect();
-  const targetY = itemRect.top - navRect.top + navContainer.scrollTop;
-  const targetH = itemRect.height;
+  const targetY = activeItemEl.offsetTop;
+  const targetH = activeItemEl.offsetHeight || 42;
 
   indicatorEl.style.opacity = '1';
 
-  if (prefersReducedMotion()) {
-    utils.set(indicatorEl, { translateY: targetY, height: targetH });
+  const shouldSnap = immediate || prefersReducedMotion() || indicatorEl.dataset.positioned !== 'true';
+  if (shouldSnap) {
+    indicatorEl.style.transition = 'none';
+    indicatorEl.style.height = `${targetH}px`;
+    indicatorEl.style.transform = `translate3d(0, ${targetY}px, 0)`;
+    // Flush layout before re-enabling transitions so initial render never slides from top (0)
+    void indicatorEl.offsetHeight;
+    indicatorEl.dataset.positioned = 'true';
     return;
   }
 
-  if (!sidebarIndicatorAnimatable || sidebarIndicatorAnimatable.targets[0] !== indicatorEl) {
-    sidebarIndicatorAnimatable = createAnimatable(indicatorEl, {
-      translateY: { duration: 280, ease: createSpring({ mass: 1, stiffness: 220, damping: 20 }), unit: 'px' },
-      height: { duration: 240, ease: 'outQuart', unit: 'px' }
-    });
-  }
-  sidebarIndicatorAnimatable.translateY(targetY);
-  sidebarIndicatorAnimatable.height(targetH);
+  indicatorEl.style.transition =
+    'transform 160ms cubic-bezier(0.22, 1, 0.36, 1), height 140ms ease';
+  indicatorEl.style.height = `${targetH}px`;
+  indicatorEl.style.transform = `translate3d(0, ${targetY}px, 0)`;
 }
 
 /**
@@ -163,7 +161,7 @@ export function bindGlassCards(root = document) {
 }
 
 /**
- * E. Page Transitions (400–550ms fade & slide with subtle stagger)
+ * E. Page Transitions (Crisp fade & slide with subtle stagger)
  */
 export function animatePageEnter(container) {
   if (!container) return;
@@ -184,8 +182,8 @@ export function animatePageEnter(container) {
       header,
       {
         opacity: [0, 1],
-        translateY: [10, 0],
-        duration: 400
+        translateY: [8, 0],
+        duration: 240
       },
       0
     );
@@ -196,9 +194,9 @@ export function animatePageEnter(container) {
       sections,
       {
         opacity: [0, 1],
-        translateY: [14, 0],
-        duration: 460,
-        delay: stagger(45, { start: 40 })
+        translateY: [10, 0],
+        duration: 280,
+        delay: stagger(28, { start: 0 })
       },
       0
     );
@@ -207,8 +205,8 @@ export function animatePageEnter(container) {
       container,
       {
         opacity: [0, 1],
-        translateY: [10, 0],
-        duration: 420
+        translateY: [8, 0],
+        duration: 240
       },
       0
     );

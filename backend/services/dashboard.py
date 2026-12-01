@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from backend.database.repository import Repository
+from backend.database.repository import Repository, SupabaseRepository
 from backend.services._mapping import (
     DISTRIBUTION_FIELDS,
     MENU_FIELDS,
@@ -101,10 +101,23 @@ class DashboardService:
         if today_prod is None and productions:
             today_prod = productions[-1]
 
-        active_count = self._repository.count(
-            "beneficiaries", filters={"status": "Aktif"}
+        if isinstance(self._repository, SupabaseRepository):
+            counts = self._repository.rpc("dashboard_beneficiary_counts") or {}
+            active_count = int(counts.get("activeCount") or 0)
+            total_registered = int(counts.get("totalCount") or 0)
+        else:
+            active_count = self._repository.count(
+                "beneficiaries", filters={"status": "Aktif"}
+            )
+            total_registered = self._repository.count("beneficiaries")
+
+        checklist_rows = self._repository.select(
+            "hygiene_checklists", order="checklist_date", descending=True, limit=1
         )
-        total_registered = self._repository.count("beneficiaries")
+        certificates = self._repository.select("slhs_certificates", order="expiry_date")
+        notifications = self._repository.select(
+            "notifications", order="occurred_at", descending=True, limit=5
+        )
 
         actual = int(today_prod.get("actual_portions") or 0) if today_prod else 0
         planned = int(today_prod.get("planned_portions") or 0) if today_prod else 0
@@ -152,12 +165,7 @@ class DashboardService:
         )
         incentive_accrued = incentive_rate * Decimal(effective_days)
 
-        checklist = None
-        checklist_rows = self._repository.select(
-            "hygiene_checklists", order="checklist_date", descending=True, limit=1
-        )
-        if checklist_rows:
-            checklist = checklist_rows[0]
+        checklist = checklist_rows[0] if checklist_rows else None
         items = (
             self._repository.select(
                 "hygiene_items",
@@ -170,7 +178,6 @@ class DashboardService:
         checked = sum(1 for item in items if item.get("checked"))
         warnings = [item for item in items if not item.get("checked")]
 
-        certificates = self._repository.select("slhs_certificates", order="expiry_date")
         expiry_limit = datetime.now(self._tz).date() + timedelta(
             days=CERTIFICATE_WARNING_DAYS
         )
@@ -191,9 +198,6 @@ class DashboardService:
             if str(menu.get("status")) in PENDING_MENU_STATUSES
         ]
 
-        notifications = self._repository.select(
-            "notifications", order="occurred_at", descending=True, limit=5
-        )
         recent_activities = [
             {
                 "id": notification.get("id"),
