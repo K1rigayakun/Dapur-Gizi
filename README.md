@@ -153,16 +153,25 @@ Hak akses ditegakkan baik di sisi frontend (`web/js/utils/permissions.js`) maupu
 
 ## 🚀 Panduan Instalasi & Menjalankan Aplikasi
 
-Tersedia **dua cara** untuk menjalankan DapurGizi sesuai kebutuhan Anda: menggunakan berkas **`DapurGizi.exe`** siap pakai dari **GitHub Releases**, atau menjalankan/membangun dari **source code**.
+> [!IMPORTANT]
+> **Di Mana File `.exe` & Mengapa Tidak Ada `.env`?**
+> - **Lokasi File `.exe`**:
+>   - **Dari GitHub**: Berkas `.exe` tidak berada di daftar folder kode sumber (`dist/` dikecualikan oleh `.gitignore`), melainkan dapat diunduh langsung pada halaman **[GitHub Releases](https://github.com/K1rigayakun/Dapur-Gizi/releases)** (`DapurGizi.exe` atau `DapurGizi-v1.0.0-Release-win64.zip`).
+>   - **Dari Paket Arsip Lengkap (`.zip`) / Build Lokal**: Berkas executable berada di dalam folder **`dist/DapurGizi.exe`**.
+> - **Catatan `.env` (Silakan Coba Langsung dari `.exe`)**:
+>   - Berkas `.env` **sengaja tidak disertakan** di repositori maupun paket distribusi.
+>   - Untuk langsung mencoba dan menguji aplikasi (terhubung ke database Supabase proyek yang sudah aktif), **silakan jalankan langsung `DapurGizi.exe`** tanpa perlu membuat file `.env` atau menginstal Python. Konfigurasi publik non-rahasia (`SUPABASE_URL` & publishable `SUPABASE_ANON_KEY`) sudah dibundel aman di dalam `.exe`.
+>   - Menjalankan dari source code (`python main.py`) memerlukan pengisian `.env` sendiri dari `.env.example` menggunakan proyek Supabase milik Anda.
 
-### Opsi A — Pengguna Akhir: Menjalankan dari GitHub Releases (`.exe`) *(Direkomendasikan)*
+Tersedia **dua cara** untuk menjalankan DapurGizi sesuai kebutuhan Anda: menggunakan berkas **`DapurGizi.exe`** siap pakai dari **GitHub Releases** (atau `dist/DapurGizi.exe`), atau menjalankan/membangun dari **source code**.
 
-Cara ini tidak memerlukan instalasi Python, library, ataupun konfigurasi kode:
+### Opsi A — Cara Langsung & Paling Mudah: Jalankan `DapurGizi.exe` *(Direkomendasikan)*
 
-1. **Buka Halaman Releases**  
-   Kunjungi tab **[Releases](https://github.com/K1rigayakun/Dapur-Gizi/releases)** pada repositori ini.
-2. **Unduh `DapurGizi.exe`**  
-   Pada rilis terbaru (*Latest Release*), klik bagian **Assets** lalu unduh file **`DapurGizi.exe`**.
+Cara ini **tidak memerlukan file `.env`**, instalasi Python, library, ataupun konfigurasi kode:
+
+1. **Dapatkan `DapurGizi.exe`**
+   - **Via GitHub**: Buka tab **[Releases](https://github.com/K1rigayakun/Dapur-Gizi/releases)** pada sisi kanan repositori, klik **Assets** pada rilis terbaru (*Latest Release*), lalu unduh **`DapurGizi.exe`** (atau ekstrak dari `DapurGizi-v1.0.0-Release-win64.zip`).
+   - **Via Paket Proyek Lengkap (`.zip`)**: Buka folder `dist/` lalu temukan **`dist/DapurGizi.exe`**.
 3. **Prasyarat Sistem Windows**
    - Sistem operasi **Windows 10 / Windows 11 (64-bit)**.
    - Terpasang **Google Chrome** atau **Microsoft Edge** (digunakan otomatis oleh shell desktop Eel sebagai *window renderer*).
